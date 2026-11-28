@@ -74,7 +74,7 @@ internal static class ExportPlanner
         string projectRoot,
         OS hostOS,
         string? outputRoot = null,
-        bool archive = false
+        GodotExportKind exportKind = GodotExportKind.Release
     )
     {
         if (presets is [])
@@ -107,7 +107,7 @@ internal static class ExportPlanner
             PlannedExportTarget target;
             try
             {
-                var targetResult = CreateTarget(preset, projectRoot, outputRoot, archive);
+                var targetResult = CreateTarget(preset, projectRoot, outputRoot, exportKind);
                 if (targetResult is Result<PlannedExportTarget, ExportPlanError>.Failure(var error))
                 {
                     return Failed(error);
@@ -137,7 +137,7 @@ internal static class ExportPlanner
     private static Result<PlannedExportTarget, ExportPlanError> CreateTarget(ExportPreset preset,
         string projectRoot,
         string? outputRoot,
-        bool archive
+        GodotExportKind exportKind
     )
     {
         var name = preset.Name!;
@@ -145,7 +145,7 @@ internal static class ExportPlanner
         var slug = Slug(name);
         var isolated = outputRoot is not null || string.IsNullOrWhiteSpace(preset.ExportPath);
 
-        if (archive)
+        if (exportKind is GodotExportKind.Pack)
         {
             var archivePath = Path.GetFullPath(outputRoot switch
             {

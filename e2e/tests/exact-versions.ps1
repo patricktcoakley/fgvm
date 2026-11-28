@@ -240,6 +240,28 @@ Suite "exact versions" {
         Assert.ContainsAll @((Json $list.Stdout).name) $patch.Name $mono.Name
     }
 
+    Test "set resolves the host target when a release has multiple platform records" {
+        Use-ComparisonFixtures
+        $base = Add-FixtureInstallation "4.5-stable"
+        $patch = Add-FixtureInstallation "4.5.1-stable" -Default
+        $otherTarget = if ($base.Target -eq "linux.x86_64") { "macos.universal" } else { "linux.x86_64" }
+        $extraRelease = Join-Path $Context.FgvmRootPath "installations/4.5.2-stable-standard/$otherTarget"
+        $extraTarget = Join-Path (Split-Path -Parent $base.InstallationPath) $otherTarget
+        New-Item -ItemType Directory -Path $extraTarget, $extraRelease | Out-Null
+
+        $exact = Run "set" $base.Name
+        Assert.ExitCode 0 $exact "set the exact release with two platform records"
+        $default = Run "which"
+        Assert.ExitCode 0 $default "which after selecting the host installation"
+        Assert.Equal $base.ExecutablePath ($default.Stdout.Trim())
+
+        $fuzzy = Run "set" "4.5"
+        Assert.ExitCode 1 $fuzzy "set with two distinct host installations"
+        Assert.Contains $base.Name ($fuzzy.Stdout + $fuzzy.Stderr)
+        Assert.Contains $patch.Name ($fuzzy.Stdout + $fuzzy.Stderr)
+        Assert.NotContains "4.5.2-stable-standard" ($fuzzy.Stdout + $fuzzy.Stderr)
+    }
+
     foreach ($case in @(
         @{ Query = @("4.5-stable-mono"); Release = "4.5-stable" },
         @{ Query = @("4.5", "mono"); Release = "4.5.1-stable" },
@@ -265,6 +287,28 @@ Suite "exact versions" {
             Assert.ExitCode 0 $remaining "list after removing Mono"
             Assert.Equal @($standard.Name) @((Json $remaining.Stdout).name)
         }
+    }
+
+    Test "which and local honor the runtime of installed releases" {
+        Use-ComparisonFixtures
+        Add-FixtureInstallation "4.5.1-stable" -Default | Out-Null
+        $mono = Add-FixtureInstallation "4.5-stable" "mono"
+        $projectPath = Join-Path $Context.WorkPath "installed-runtime-project"
+        New-Item -ItemType Directory -Path $projectPath -Force | Out-Null
+
+        $latest = Run "which" "latest" "mono"
+        $fuzzy = Run "which" "4.5" "mono"
+        $local = Run -Cwd $projectPath "local" "latest" "mono"
+        $list = Run "list" "--json"
+
+        Assert.ExitCode 0 $latest "fgvm which latest mono"
+        Assert.ExitCode 0 $fuzzy "fgvm which 4.5 mono"
+        Assert.Equal $mono.ExecutablePath ($latest.Stdout.Trim())
+        Assert.Equal $mono.ExecutablePath ($fuzzy.Stdout.Trim())
+        Assert.ExitCode 0 $local "fgvm local latest mono"
+        Assert.Equal $mono.Name (File.Read (Join-Path $projectPath ".fgvm-version")).Trim()
+        Assert.ExitCode 0 $list "fgvm list --json"
+        Assert.Equal 2 @((Json $list.Stdout).name).Count
     }
 
     Test "a searched release name installs and removes the same release" {

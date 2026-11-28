@@ -54,7 +54,7 @@ public sealed class ExportPlannerTests
     [InlineData("Custom Console", "game.pkgx")]
     public void Plan_WithArchive_UsesANativeGodotZipPack(string platform, string fileName)
     {
-        var target = Single(Plan([Preset(0, "Game", platform, $"build/{fileName}")], archive: true));
+        var target = Single(Plan([Preset(0, "Game", platform, $"build/{fileName}")], exportKind: GodotExportKind.Pack));
 
         Assert.Equal(Path.Combine(ProjectRoot, "build", Path.ChangeExtension(fileName, ".zip")), target.ArtifactPath);
         Assert.Equal(ExportArtifactKind.File, target.Kind);
@@ -65,7 +65,7 @@ public sealed class ExportPlannerTests
     [Fact]
     public void Plan_WithArchive_DoesNotNeedAPlatformSpecificDefaultFileName()
     {
-        var target = Single(Plan([Preset(0, "Console", "Custom Console", null)], archive: true));
+        var target = Single(Plan([Preset(0, "Console", "Custom Console", null)], exportKind: GodotExportKind.Pack));
 
         Assert.Equal(Path.Combine(ProjectRoot, "dist", "console", "console.zip"), target.ArtifactPath);
         Assert.Equal(GodotExportKind.Pack, target.ExportKind);
@@ -280,10 +280,10 @@ public sealed class ExportPlannerTests
 
     private static Result<IReadOnlyList<PlannedExportTarget>, ExportPlanError> Plan(IReadOnlyList<ExportPreset> presets,
         string? outputRoot = null,
-        bool archive = false,
+        GodotExportKind exportKind = GodotExportKind.Release,
         OS hostOS = OS.Linux
     ) =>
-        ExportPlanner.Plan(presets, ProjectRoot, hostOS, outputRoot, archive);
+        ExportPlanner.Plan(presets, ProjectRoot, hostOS, outputRoot, exportKind);
 
     private static PlannedExportTarget Single(Result<IReadOnlyList<PlannedExportTarget>, ExportPlanError> result) =>
         Assert.Single(Succeeded(result));
