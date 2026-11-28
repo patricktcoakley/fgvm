@@ -56,7 +56,7 @@ internal sealed class ExportCommand(
         try
         {
             RequireProject(projectRoot);
-            var targets = PlanTargets(projectRoot, output, archive);
+            var targets = PlanTargets(projectRoot, output, archive ? GodotExportKind.Pack : GodotExportKind.Release);
             var manifestPath = ResolveManifestPath(projectRoot, manifest ?? DefaultManifestPath, targets);
             InvalidateManifest(manifestPath);
 
@@ -120,12 +120,12 @@ internal sealed class ExportCommand(
         }
     }
 
-    private IReadOnlyList<PlannedExportTarget> PlanTargets(string projectRoot, string? output, bool archive)
+    private IReadOnlyList<PlannedExportTarget> PlanTargets(string projectRoot, string? output, GodotExportKind exportKind)
     {
         var presets = ReadExportPresets();
         var outputRoot = output is null ? null : Path.GetFullPath(Path.Combine(projectRoot, output));
 
-        return ExportPlanner.Plan(presets, projectRoot, hostSystem.SystemInfo.CurrentOS, outputRoot, archive) switch
+        return ExportPlanner.Plan(presets, projectRoot, hostSystem.SystemInfo.CurrentOS, outputRoot, exportKind) switch
         {
             Result<IReadOnlyList<PlannedExportTarget>, ExportPlanError>.Success(var targets) => targets,
             Result<IReadOnlyList<PlannedExportTarget>, ExportPlanError>.Failure(var error) =>

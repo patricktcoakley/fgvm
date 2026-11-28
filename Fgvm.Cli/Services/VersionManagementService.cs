@@ -306,18 +306,14 @@ public class VersionManagementService(
             }
 
             var installed = ListInstallations().ToArray();
-            var queryText = string.Join(" ", query);
-            var exactInstalledMatch = query.Length == 1
-                ? installed.FirstOrDefault(version => string.Equals(version, query[0], StringComparison.OrdinalIgnoreCase))
-                : null;
-
-            if (exactInstalledMatch is not null)
+            if (query is [var requestedVersion] &&
+                Array.Find(installed, version => string.Equals(version, requestedVersion, StringComparison.OrdinalIgnoreCase)) is
+                    { } exactInstalledMatch)
             {
                 return CreateQuietVersionResolution(exactInstalledMatch, false);
             }
 
-            var installedReleaseNames = GetInstalledReleaseNames(installed);
-            return releaseManager.ResolveReleaseQuery(query, installedReleaseNames) switch
+            return releaseManager.ResolveReleaseQuery(query, installed) switch
             {
                 Result<Release, QueryError>.Success(var release) when installed.Contains(
                         release.ReleaseNameWithRuntime,
@@ -325,10 +321,10 @@ public class VersionManagementService(
                     CreateQuietVersionResolution(release.ReleaseNameWithRuntime, false),
                 Result<Release, QueryError>.Success =>
                     new Result<VersionResolutionOutcome.Found, VersionResolutionError>.Failure(
-                        new VersionResolutionError.NotFound(queryText)),
-                Result<Release, QueryError>.Failure(QueryError.NotFound notFound) =>
+                        new VersionResolutionError.NotFound(string.Join(' ', query))),
+                Result<Release, QueryError>.Failure(QueryError.NotFound(var unmatchedQuery)) =>
                     new Result<VersionResolutionOutcome.Found, VersionResolutionError>.Failure(
-                        new VersionResolutionError.NotFound(notFound.Query)),
+                        new VersionResolutionError.NotFound(unmatchedQuery)),
                 Result<Release, QueryError>.Failure(var error) =>
                     new Result<VersionResolutionOutcome.Found, VersionResolutionError>.Failure(
                         new VersionResolutionError.Failed(GetQueryErrorMessage(error, query))),
@@ -355,24 +351,47 @@ public class VersionManagementService(
     {
         try
         {
-            var installed = ListInstallations().ToArray();
-            if (installed.Length == 0)
+            var installations = ReadInstallations();
+            var installed = installations.Select(installation => installation.ReleaseNameWithRuntime).ToArray();
+            if (installed is [])
             {
                 logger.LogWarning("Tried to set a version when there were none installed.");
                 throw new ArgumentException(Messages.NoInstallationsFound);
             }
 
-            if ((forceInteractive || query.Length == 0) && !console.Profile.Capabilities.Interactive)
+            var promptForVersion = forceInteractive || query is [];
+            if (promptForVersion && !console.Profile.Capabilities.Interactive)
             {
                 throw new ArgumentException(Messages.VersionQueryRequiredInNonInteractiveShell("fgvm set"));
             }
 
-            var versionToSet = forceInteractive || query.Length == 0
-                // Drop to prompt when query is empty or interactive mode is forced
-                ? await Set.ShowSetVersionPrompt(installed, console, cancellationToken)
-                // Try to find the first release that matches the query or throw
-                : releaseManager.FilterReleasesByQuery(query, installed).FirstOrDefault()
-                  ?? throw new ArgumentException($"Unable to find Godot release with query `{string.Join(" ", query)}`");
+            string versionToSet;
+            if (promptForVersion)
+            {
+                versionToSet = await Set.ShowSetVersionPrompt(installed, console, cancellationToken);
+            }
+            else
+            {
+                var matches = releaseManager.FilterReleasesByQuery(query, installed).ToArray();
+                if (matches.Length > 1)
+                {
+                    var installedKeys = installations.Select(installation => installation.Key).ToHashSet(StringComparer.Ordinal);
+                    matches = matches.Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Where(name => releaseManager.CreateRelease(name) is Result<Release, ReleaseParseError>.Success(
+                                           { ReleaseNameWithRuntime: var releaseName, PlatformString: var platform }) &&
+                                       installedKeys.Contains(InstallationRegistry.CreateKey(releaseName, platform)))
+                        .ToArray();
+                }
+
+                versionToSet = matches switch
+                {
+                    [] => throw new ArgumentException($"Unable to find Godot release with query `{string.Join(" ", query)}`"),
+                    [var match] => match,
+                    _ when !console.Profile.Capabilities.Interactive => throw new ArgumentException(
+                        Messages.AmbiguousQueryInNonInteractiveShell("fgvm set", string.Join(' ', query), matches)),
+                    _ => await Set.ShowSetVersionPrompt(matches, console, cancellationToken)
+                };
+            }
 
             var godotRelease = CreateRelease(versionToSet);
             var installation = FindInstallation(versionToSet);
@@ -809,10 +828,12 @@ public class VersionManagementService(
     }
 
     private List<string> ListInstallations() =>
+        ReadInstallations().Select(installation => installation.ReleaseNameWithRuntime).ToList();
+
+    private IReadOnlyList<Installation> ReadInstallations() =>
         installationRegistry.ListInstallations() switch
         {
-            Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(var installations) =>
-                installations.Select(installation => installation.ReleaseNameWithRuntime).ToList(),
+            Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(var installations) => installations,
             Result<IReadOnlyList<Installation>, InstallationRegistryError>.Failure =>
                 throw new InvalidOperationException("Unable to read installed Godot versions."),
             _ => throw new InvalidOperationException("Unexpected Result type")
@@ -1000,7 +1021,7 @@ public class VersionManagementService(
 
                 if (exact)
                 {
-                    throw CreateExactInstallationException(projectVersion, error);
+                    throw CreateInstallationException(projectVersion, error);
                 }
 
                 if (installed.Length <= 0)
@@ -1025,7 +1046,7 @@ public class VersionManagementService(
         return releaseNameWithRuntime;
     }
 
-    private Exception CreateExactInstallationException(string version, InstallationError error) => error switch
+    private Exception CreateInstallationException(string version, InstallationError error) => error switch
     {
         InstallationError.NotFound(var requestedVersion) =>
             new ArgumentException(Markup.Remove(Messages.InstallationNotFound(requestedVersion, hostSystem))),
@@ -1033,8 +1054,8 @@ public class VersionManagementService(
         InstallationError.ChecksumMismatch(var expected, var actual, var fileName) =>
             new SecurityException(Markup.Remove(Messages.ChecksumMismatch(fileName, expected, actual))),
         InstallationError.Failed(var reason) => new InvalidOperationException(
-            $"Unable to install pinned Godot version `{version}`: {reason}"),
-        _ => new InvalidOperationException($"Unable to install pinned Godot version `{version}`.")
+            $"Unable to install Godot for `{version}`: {reason}"),
+        _ => new InvalidOperationException($"Unable to install Godot for `{version}`.")
     };
 
     private async Task<string> HandleQueryModeAsync(string[] query,
@@ -1043,9 +1064,7 @@ public class VersionManagementService(
         CancellationToken cancellationToken
     )
     {
-        // Installed registry entries include runtime suffixes, while release queries resolve from runtime-neutral release names.
-        var installedReleaseNames = GetInstalledReleaseNames(installed);
-        switch (releaseManager.ResolveReleaseQuery(query, installedReleaseNames))
+        switch (releaseManager.ResolveReleaseQuery(query, installed))
         {
             case Result<Release, QueryError>.Success(var release) when IsInstalled(release, installed):
                 return release.ReleaseNameWithRuntime;
@@ -1058,9 +1077,10 @@ public class VersionManagementService(
                 throw new InvalidOperationException("Unexpected Result type");
         }
 
-        logger.LogInformation("Version matching '{Query}' not installed, attempting to install it.", string.Join(" ", query));
-        outputConsole.MarkupLine(Messages.NoInstalledVersionMatching(string.Join(" ", query)));
-        outputConsole.MarkupLine(Messages.Installing(string.Join(" ", query)));
+        var queryText = string.Join(' ', query);
+        logger.LogInformation("Version matching '{Query}' not installed, attempting to install it.", queryText);
+        outputConsole.MarkupLine(Messages.NoInstalledVersionMatching(queryText));
+        outputConsole.MarkupLine(Messages.Installing(queryText));
 
         // Try to install
         InstallationOutcome installOutcome;
@@ -1070,21 +1090,16 @@ public class VersionManagementService(
             case Result<InstallationOutcome, InstallationError>.Success(var outcome):
                 installOutcome = outcome;
                 break;
-            case Result<InstallationOutcome, InstallationError>.Failure(InstallationError.NotFound notFound):
-                outputConsole.MarkupLine(Messages.FailedToInstallMatching(string.Join(" ", query)));
-                throw new ArgumentException(Markup.Remove(Messages.InstallationNotFound(notFound.Version, hostSystem)));
-            case Result<InstallationOutcome, InstallationError>.Failure(InstallationError.InvalidQuery invalidQuery):
-                outputConsole.MarkupLine(Messages.FailedToInstallMatching(string.Join(" ", query)));
-                throw new ArgumentException(invalidQuery.Message);
             case Result<InstallationOutcome, InstallationError>.Failure(var error):
-                outputConsole.MarkupLine(Messages.FailedToInstallMatching(string.Join(" ", query)));
+                outputConsole.MarkupLine(Messages.FailedToInstallMatching(queryText));
 
-                if (query is [var candidate] && Release.TryParseExactName(candidate) is not null)
+                if (error is InstallationError.NotFound or InstallationError.InvalidQuery ||
+                    !ReleaseManager.AllowsInstalledFallback(query))
                 {
-                    throw CreateExactInstallationException(candidate, error);
+                    throw CreateInstallationException(queryText, error);
                 }
 
-                if (installed.Length <= 0)
+                if (installed is [])
                 {
                     throw new InvalidOperationException(Messages.InstallationFailedNoVersions);
                 }
@@ -1097,8 +1112,7 @@ public class VersionManagementService(
 
         // Re-check installed versions after installation.
         var updatedInstalled = ListInstallations().ToArray();
-        var updatedReleaseNames = GetInstalledReleaseNames(updatedInstalled);
-        var foundVersion = releaseManager.ResolveReleaseQuery(query, updatedReleaseNames) switch
+        var foundVersion = releaseManager.ResolveReleaseQuery(query, updatedInstalled) switch
         {
             Result<Release, QueryError>.Success(var release) when IsInstalled(release, updatedInstalled) =>
                 release.ReleaseNameWithRuntime,
@@ -1124,19 +1138,6 @@ public class VersionManagementService(
         outputConsole.MarkupLine(Messages.SuccessfullyInstalled(releaseNameWithRuntime));
         return foundVersion;
     }
-
-    private static string[] GetInstalledReleaseNames(IEnumerable<string> installedVersions) =>
-        installedVersions
-            .Select(RemoveRuntimeSuffix)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-    private static string RemoveRuntimeSuffix(string releaseNameWithRuntime) => releaseNameWithRuntime switch
-    {
-        _ when releaseNameWithRuntime.EndsWith("-mono", StringComparison.OrdinalIgnoreCase) => releaseNameWithRuntime[..^5],
-        _ when releaseNameWithRuntime.EndsWith("-standard", StringComparison.OrdinalIgnoreCase) => releaseNameWithRuntime[..^9],
-        _ => releaseNameWithRuntime
-    };
 
     private static bool IsInstalled(Release release, IEnumerable<string> installedVersions) =>
         installedVersions.Contains(release.ReleaseNameWithRuntime, StringComparer.OrdinalIgnoreCase) ||

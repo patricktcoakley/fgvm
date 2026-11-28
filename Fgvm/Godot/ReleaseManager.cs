@@ -148,7 +148,7 @@ public sealed class ReleaseManager(
     )
     {
         IEnumerable<string> SearchNames(string[] releaseIds) =>
-            FilterReleasesByQueryCore(query, releaseIds, true, TryCreateRelease, qualifyMonoNames: true);
+            FilterReleasesByQueryCore(query, releaseIds, true, TryCreateRelease, true);
 
         var result = await releaseCatalog.ReadReleaseIds(fetchMode, cancellationToken);
         return result switch
@@ -250,7 +250,7 @@ public sealed class ReleaseManager(
             return new Result<string, CompatibilityError>.Failure(new CompatibilityError.NoInstalledVersions());
         }
 
-        var preferredRuntime = isDotNet ? "mono" : "standard";
+        var preferredRuntime = isDotNet ? RuntimeEnvironment.Mono : RuntimeEnvironment.Standard;
 
         // First, try exact match
         var exactMatch = versions.FirstOrDefault(v => v == projectVersion);
@@ -291,8 +291,7 @@ public sealed class ReleaseManager(
                     isVersionMatch = release.Major.ToString() == projectVersion;
                 }
 
-                return isVersionMatch &&
-                       release.RuntimeEnvironment.ToString().Equals(preferredRuntime, StringComparison.CurrentCultureIgnoreCase);
+                return isVersionMatch && release.RuntimeEnvironment == preferredRuntime;
             })
             .ToArray();
 
@@ -439,7 +438,7 @@ public sealed class ReleaseManager(
         return result is Result<Release, ReleaseParseError>.Success(var release) ? release : null;
     }
 
-    internal Release? TryCreateReleaseWithoutPlatform(string versionString)
+    private Release? TryCreateReleaseWithoutPlatform(string versionString)
     {
         var result = CreateReleaseWithoutPlatform(versionString);
         return result is Result<Release, ReleaseParseError>.Success(var release) ? release : null;
@@ -481,6 +480,10 @@ public sealed class ReleaseManager(
     private static string[] NormalizeQuery(string[] query) =>
         Array.ConvertAll(query, static token => token.ToLowerInvariant());
 
+    internal static bool AllowsInstalledFallback(string[] query) =>
+        ParseQuery(query) is Result<ParsedReleaseQuery, QueryError>.Success(
+            { ExactRelease: null, Latest: false, Type: "", RuntimeFilter: "" });
+
     private static Result<ParsedReleaseQuery, QueryError> ParseQuery(string[] query)
     {
         if (query.Any(static token => token.Contains('-')))
@@ -513,7 +516,8 @@ public sealed class ReleaseManager(
                     runtime = token;
                     break;
                 case var _ when type is "" &&
-                                ReleaseType.Prefixes.FirstOrDefault(candidate => token.StartsWith(candidate, StringComparison.Ordinal)) is { } prefix:
+                                ReleaseType.Prefixes.FirstOrDefault(candidate => token.StartsWith(candidate, StringComparison.Ordinal)) is
+                                    { } prefix:
                     type = token;
 
                     // After a version, a number can complete a prerelease type: `4.8 beta 1` means `4.8 beta1`.

@@ -518,14 +518,13 @@ public class VersionManagementServiceTests
         var query = new[] { "4.6", "mono" };
         const string matchedVersion = "4.6.2-stable-mono";
         var installedVersions = new[] { "4.6.2-stable-standard", matchedVersion, "4.5-stable-standard" };
-        var installedReleaseNames = new[] { "4.6.2-stable", "4.5-stable" };
         var matchedRelease = CreateMockRelease(matchedVersion);
 
         SetupInstallations(installedVersions);
         SetupReleaseParsing(installedVersions);
         _mockReleaseManager.Setup(x => x.ResolveReleaseQuery(
                 query,
-                It.Is<string[]>(versions => versions.SequenceEqual(installedReleaseNames))))
+                It.Is<string[]>(versions => versions.SequenceEqual(installedVersions))))
             .Returns(QuerySuccess(matchedRelease));
 
         var result = await _service.ResolveInstalledVersionAsync(query);
@@ -562,13 +561,12 @@ public class VersionManagementServiceTests
     {
         var query = new[] { "9.9" };
         var installedVersions = new[] { "4.6.2-stable-standard" };
-        var installedReleaseNames = new[] { "4.6.2-stable" };
 
         SetupInstallations(installedVersions);
         SetupReleaseParsing(installedVersions);
         _mockReleaseManager.Setup(x => x.ResolveReleaseQuery(
                 query,
-                It.Is<string[]>(versions => versions.SequenceEqual(installedReleaseNames))))
+                It.Is<string[]>(versions => versions.SequenceEqual(installedVersions))))
             .Returns(QueryNotFound("9.9"));
 
         var result = await _service.ResolveInstalledVersionAsync(query);
@@ -667,14 +665,13 @@ public class VersionManagementServiceTests
         var query = new[] { "4.6", "standard" };
         const string standardVersion = "4.6.2-stable-standard";
         var installedVersions = new[] { standardVersion, "4.6.2-stable-mono" };
-        var installedReleaseNames = new[] { "4.6.2-stable" };
         var standardRelease = CreateMockRelease(standardVersion);
 
         SetupInstallations(installedVersions);
         SetupReleaseParsing(installedVersions);
         _mockReleaseManager.Setup(x => x.ResolveReleaseQuery(
                 query,
-                It.Is<string[]>(versions => versions.SequenceEqual(installedReleaseNames))))
+                It.Is<string[]>(versions => versions.SequenceEqual(installedVersions))))
             .Returns(standardRelease);
 
         var result = await _service.SetLocalVersionAsync(query);
@@ -951,14 +948,25 @@ public class VersionManagementServiceTests
     }
 
     [Theory]
-    [InlineData("4.5", false)]
-    [InlineData("4.5-stable", false)]
-    [InlineData("4.5-stable", true)]
-    [InlineData("4.5-stable-standard", false)]
-    [InlineData("4.5-stable-standard", true)]
-    public async Task SetLocalVersionAsync_InstallationFailureOnlyOffersAnotherVersionForFuzzyQueries(string query, bool checksumFailure)
+    [InlineData("4.5", false, true)]
+    [InlineData("4.5-stable", false, false)]
+    [InlineData("4.5-stable", true, false)]
+    [InlineData("4.5-stable-standard", false, false)]
+    [InlineData("4.5-stable-standard", true, false)]
+    [InlineData("4.5 MONO", false, false)]
+    [InlineData("4.5 standard", false, false)]
+    [InlineData("4.5 rc", false, false)]
+    [InlineData("4.5 stable", false, false)]
+    [InlineData("latest", false, false)]
+    [InlineData("latest mono", false, false)]
+    [InlineData("RC LATEST", true, false)]
+    public async Task SetLocalVersionAsync_InstallationFailureOnlyOffersAnotherVersionForUnconstrainedQueries(string queryText,
+        bool checksumFailure,
+        bool allowFallback
+    )
     {
-        const string installedVersion = "4.6-stable-standard";
+        var query = queryText.Split(' ');
+        var installedVersion = queryText == "latest" ? "4.6-rc1-standard" : "4.6-stable-standard";
         SetupInstallations([installedVersion]);
         SetupReleaseParsing([installedVersion]);
         var releaseManager = new ReleaseManagerBuilder().Build();
@@ -967,7 +975,7 @@ public class VersionManagementServiceTests
         _mockProjectManager.Setup(x => x.CreateVersionFile(installedVersion, It.IsAny<string>()))
             .Returns(new Result<Unit, ProjectError>.Success(Unit.Value));
         _mockInstallationService.Setup(x => x.InstallByQueryAsync(
-                It.Is<string[]>(value => value.SequenceEqual(new[] { query })),
+                It.Is<string[]>(value => value.SequenceEqual(query)),
                 It.IsAny<IProgress<OperationProgress<InstallationStage>>>(), false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Result<InstallationOutcome, InstallationError>.Failure(checksumFailure
                 ? new InstallationError.ChecksumMismatch("expected", "actual", "Godot.zip")
@@ -975,9 +983,9 @@ public class VersionManagementServiceTests
         _console.Interactive();
         _console.Input.PushKey(ConsoleKey.Enter);
 
-        var exception = await Record.ExceptionAsync(() => _service.SetLocalVersionAsync([query]));
+        var exception = await Record.ExceptionAsync(() => _service.SetLocalVersionAsync(query));
 
-        if (query is "4.5-stable" or "4.5-stable-standard")
+        if (!allowFallback)
         {
             if (checksumFailure)
             {
@@ -989,6 +997,7 @@ public class VersionManagementServiceTests
             }
 
             _mockProjectManager.Verify(x => x.CreateVersionFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+            Assert.DoesNotContain("Choose from installed", _console.Output);
         }
         else
         {
@@ -1307,6 +1316,41 @@ public class VersionManagementServiceTests
         await Assert.ThrowsAsync<ArgumentException>(() => _service.SetGlobalVersionAsync(query));
 
         Assert.Empty(_console.Output);
+    }
+
+    [Fact]
+    public async Task SetGlobalVersionAsync_WithMultipleMatchesInNonInteractiveShell_Throws()
+    {
+        string[] query = ["4.5"];
+        string[] installed = ["4.5-stable-standard", "4.5.1-stable-standard"];
+        SetupInstallations(installed);
+        _mockReleaseManager.Setup(x => x.FilterReleasesByQuery(query, installed, false)).Returns(installed);
+        var releaseManager = new ReleaseManagerBuilder().WithOSAndArch(OS.Linux, Architecture.X64).Build();
+        _mockReleaseManager.Setup(x => x.CreateRelease(It.IsAny<string>())).Returns((string name) => releaseManager.CreateRelease(name));
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => _service.SetGlobalVersionAsync(query));
+
+        Assert.Contains("Narrow the query", error.Message);
+        Assert.All(installed, name => Assert.Contains(name, error.Message));
+        _mockInstallationRegistry.Verify(x => x.SetDefault(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetGlobalVersionAsync_WithMultipleMatchesInInteractiveShell_Prompts()
+    {
+        string[] query = ["4.5"];
+        string[] installed = ["4.5-stable-standard", "4.5.1-stable-standard"];
+        SetupInstallations(installed);
+        _mockReleaseManager.Setup(x => x.FilterReleasesByQuery(query, installed, false)).Returns(installed);
+        var releaseManager = new ReleaseManagerBuilder().WithOSAndArch(OS.Linux, Architecture.X64).Build();
+        _mockReleaseManager.Setup(x => x.CreateRelease(It.IsAny<string>())).Returns((string name) => releaseManager.CreateRelease(name));
+        _console.Interactive();
+        _console.Input.PushKey(ConsoleKey.DownArrow);
+        _console.Input.PushKey(ConsoleKey.Enter);
+
+        var selected = await _service.SetGlobalVersionAsync(query);
+
+        Assert.Equal(installed[1], selected.ReleaseNameWithRuntime);
     }
 
     [Fact]

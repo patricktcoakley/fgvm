@@ -354,12 +354,12 @@ Run `fgvm <command> --help` for command-specific syntax. The sections below prov
     - Use the `--attached` or `-a` flag to force Godot connected to the terminal for output; by default, Godot runs independently in detached mode and remains open after fgvm or the terminal exits. Using an argument detection
       system, certain arguments (like `--version`, `--help`, `--headless`) automatically trigger this mode since they would otherwise be useless without printing to standard out.
     - The command will only read existing `.fgvm-version` files for version selection, and does not create or modify version files. Use `fgvm local` to manage `.fgvm-version` files.
-- `fgvm set [<...strings>]` prompts the user to set an installed version of Godot if no arguments are supplied, or will
-  try to find the closest matching version based on the query, including release type (`stable`) and version (`4`, `4.4`), or an exact match (`4.4.1-stable-mono`).
+- `fgvm set [<...strings>]` sets the default installed release for the current platform. With no query or multiple matches, choose a release in an interactive shell. A query with no matches fails.
 - `fgvm local [<...strings>]` prepares the Godot toolchain for the current project by creating or updating a `.fgvm-version` file in the current directory. If no `.fgvm-version` file
   exists and no arguments are provided, it will automatically detect the project version from `project.godot` and install the most recent compatible version if not already installed.
     - Existing `.fgvm-version` files follow the exact-pin rules described in [Version Queries and Project Pins](#version-queries-and-project-pins).
     - If a list of arguments are provided, it will find the best matching version based on the query (including runtime preferences like `mono` or `standard`) and install it if necessary.
+    - When an install from a query fails, `local` offers an installed fallback only for a bare version number.
     - If `export_presets.cfg` contains at least one preset with a name, platform, and export path, it also installs the complete official export-template package matching the selected editor. Projects without
       configured export presets retain the version-only behavior.
     - fgvm validates the preset metadata it uses before the editor or `.fgvm-version` is changed. An unreadable file or malformed relevant field stops `local` with a configuration error containing the file and line when available; target-specific option values remain Godot's responsibility.
