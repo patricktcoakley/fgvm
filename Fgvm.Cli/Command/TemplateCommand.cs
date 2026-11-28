@@ -45,11 +45,7 @@ public sealed class TemplateCommand(
             console.MarkupLine(Messages.UserCancelled("template installation"));
             throw;
         }
-        catch (ArgumentException)
-        {
-            throw;
-        }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ArgumentException)
         {
             logger.LogError(ex, "Error installing export templates: {Message}", ex.Message);
             console.MarkupLine(Messages.SomethingWentWrong("when trying to install export templates", pathService));
@@ -168,7 +164,7 @@ public sealed class TemplateCommand(
             console.MarkupLine(Messages.UserCancelled("template removal"));
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ArgumentException)
         {
             logger.LogError(ex, "Error removing export templates: {Message}", ex.Message);
             console.MarkupLine(Messages.SomethingWentWrong("when trying to remove export templates", pathService));

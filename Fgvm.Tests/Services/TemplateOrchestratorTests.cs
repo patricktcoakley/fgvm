@@ -98,27 +98,49 @@ public sealed class TemplateOrchestratorTests
     }
 
     [Fact]
-    public async Task InstallAsync_WithNoRuntimeInQuery_PrefersInstalledStandardMatch()
+    public async Task InstallAsync_WithMultipleMatchesInNonInteractiveShell_ReturnsInvalidQuery()
     {
-        var query = new[] { "4.6" };
+        string[] query = ["4.6"];
         var standard = CreateRelease("4.6-stable-standard");
         var mono = CreateRelease("4.6-stable-mono");
 
         SetupInstalledGodotVersions([standard.ReleaseNameWithRuntime, mono.ReleaseNameWithRuntime]);
         _releaseManager.Setup(x => x.FilterReleasesByQueryWithoutPlatform(query, It.IsAny<string[]>(), false))
             .Returns([mono.ReleaseNameWithRuntime, standard.ReleaseNameWithRuntime]);
-        _releaseManager.Setup(x => x.CreateReleaseWithoutPlatform(standard.ReleaseNameWithRuntime))
-            .Returns(new Result<Release, ReleaseParseError>.Success(standard));
-        SetupSuccessfulInstall(standard);
+        var result = await _orchestrator.InstallAsync(query);
+
+        var failure = Assert.IsType<Result<TemplateInstallationOutcome, TemplateInstallationError>.Failure>(result);
+        var error = Assert.IsType<TemplateInstallationError.InvalidQuery>(failure.Error);
+        Assert.Contains("Narrow the query", error.Message);
+        _templateInstallationService.Verify(
+            x => x.InstallAsync(It.IsAny<Release>(), It.IsAny<IProgress<OperationProgress<TemplateInstallationStage>>>(), false,
+                false,
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task InstallAsync_WithMultipleMatchesInInteractiveShell_Prompts()
+    {
+        string[] query = ["4.6"];
+        var standard = CreateRelease("4.6-stable-standard");
+        var mono = CreateRelease("4.6-stable-mono");
+        SetupInstalledGodotVersions([standard.ReleaseNameWithRuntime, mono.ReleaseNameWithRuntime]);
+        _releaseManager.Setup(x => x.FilterReleasesByQueryWithoutPlatform(query, It.IsAny<string[]>(), false))
+            .Returns([standard.ReleaseNameWithRuntime, mono.ReleaseNameWithRuntime]);
+        _releaseManager.Setup(x => x.CreateReleaseWithoutPlatform(mono.ReleaseNameWithRuntime))
+            .Returns(new Result<Release, ReleaseParseError>.Success(mono));
+        SetupSuccessfulInstall(mono);
+        _console.Interactive();
+        _console.Input.PushKey(ConsoleKey.DownArrow);
+        _console.Input.PushKey(ConsoleKey.Enter);
 
         var result = await _orchestrator.InstallAsync(query);
 
         Assert.IsType<Result<TemplateInstallationOutcome, TemplateInstallationError>.Success>(result);
-        _templateInstallationService.Verify(
-            x => x.InstallAsync(standard, It.IsAny<IProgress<OperationProgress<TemplateInstallationStage>>>(), false,
-                false,
-                It.IsAny<CancellationToken>()),
-            Times.Once);
+        _templateInstallationService.Verify(x => x.InstallAsync(mono,
+            It.IsAny<IProgress<OperationProgress<TemplateInstallationStage>>>(), false, false,
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

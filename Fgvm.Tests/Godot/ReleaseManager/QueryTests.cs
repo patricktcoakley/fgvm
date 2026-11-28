@@ -36,7 +36,7 @@ public class QueryTests
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
 
-        Assert.Empty(releaseManager.FilterReleasesByQuery(["-1"], ["1.0-stable"]));
+        Assert.Throws<ArgumentException>(() => releaseManager.FilterReleasesByQuery(["-1"], ["1.0-stable"]).ToArray());
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public class QueryTests
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
 
-        Assert.Empty(releaseManager.FilterReleasesByQuery(["4.8-beta--1"], ["4.8-beta1"]));
+        Assert.Throws<ArgumentException>(() => releaseManager.FilterReleasesByQuery(["4.8-beta--1"], ["4.8-beta1"]).ToArray());
     }
 
     [Theory]
@@ -54,7 +54,7 @@ public class QueryTests
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
 
-        Assert.Empty(releaseManager.FilterReleasesByQuery([query], ["4.5-stable", "4.5-beta1"]));
+        Assert.Throws<ArgumentException>(() => releaseManager.FilterReleasesByQuery([query], ["4.5-stable", "4.5-beta1"]).ToArray());
     }
 
     [Theory]
@@ -72,12 +72,12 @@ public class QueryTests
     }
 
     [Fact]
-    public void FilterReleasesByQuery_HyphenatedVersionExcludesPatchReleases()
+    public void FilterReleasesByQuery_IncompleteReleaseNameIsInvalid()
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
         string[] releases = ["4.2.2-rc3", "4.2-rc2", "4.2-rc1"];
 
-        Assert.Equal(["4.2-rc2", "4.2-rc1"], releaseManager.FilterReleasesByQuery(["4.2-rc"], releases));
+        Assert.Throws<ArgumentException>(() => releaseManager.FilterReleasesByQuery(["4.2-rc"], releases).ToArray());
         Assert.Equal(releases, releaseManager.FilterReleasesByQuery(["4.2", "rc"], releases));
     }
 
@@ -108,20 +108,18 @@ public class QueryTests
     }
 
     [Theory]
-    [InlineData("beta", "4.8-beta1")]
-    [InlineData("beta", "4.8-beta1", "mono")]
-    [InlineData("beta", "4.8-beta", "1", "mono")]
-    [InlineData("rc", "4.8-rc1")]
-    [InlineData("alpha", "4.8-alpha1")]
-    [InlineData("dev", "4.8-dev1")]
-    public void FilterReleasesByQuery_HyphenatedPrereleaseMatchesOnlyItsNumber(string type, params string[] query)
+    [InlineData("beta")]
+    [InlineData("rc")]
+    [InlineData("alpha")]
+    [InlineData("dev")]
+    public void FilterReleasesByQuery_FuzzyPrereleaseMatchesOnlyItsNumber(string type)
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
         string[] releases = [$"4.8.1-{type}1-mono", $"4.8-{type}10-mono", $"4.8-{type}2-mono", $"4.8-{type}1-mono"];
 
-        var result = releaseManager.FilterReleasesByQuery(query, releases);
+        var result = releaseManager.FilterReleasesByQuery(["4.8", $"{type}1", "mono"], releases);
 
-        Assert.Equal([$"4.8-{type}1-mono"], result);
+        Assert.Equal([$"4.8.1-{type}1-mono", $"4.8-{type}1-mono"], result);
     }
 
     [InlineData(new[] { "latest" }, "4.2-stable-standard")]
@@ -136,6 +134,63 @@ public class QueryTests
         var result = releaseManager.TryFindReleaseByQuery(query, TestReleases.ToArray());
         Assert.NotNull(result);
         Assert.Equal(expected, result.ReleaseNameWithRuntime);
+    }
+
+    [Theory]
+    [InlineData(new[] { "mono", "latest" }, "4.2-stable-mono")]
+    [InlineData(new[] { "rc", "latest" }, "4.1-rc2-standard")]
+    [InlineData(new[] { "mono", "rc", "latest" }, "4.1-rc2-mono")]
+    [InlineData(new[] { "latest", "mono", "rc" }, "4.1-rc2-mono")]
+    [InlineData(new[] { "latest", "rc1" }, "3.1.2-rc1-standard")]
+    public void FindReleaseByQuery_LatestAcceptsFiltersInAnyOrder(string[] query, string expected)
+    {
+        var releaseManager = new ReleaseManagerBuilder().Build();
+
+        var result = releaseManager.ResolveReleaseQuery(query, TestReleases.ToArray());
+
+        Assert.Equal(expected, Assert.IsType<Result<Release, QueryError>.Success>(result).Value.ReleaseNameWithRuntime);
+    }
+
+    [Fact]
+    public void FindReleaseByQuery_LatestDoesNotFallBackToAnotherType()
+    {
+        var releaseManager = new ReleaseManagerBuilder().Build();
+
+        var result = releaseManager.ResolveReleaseQuery(["latest", "rc"], ["4.2-stable", "4.1-beta1"]);
+
+        Assert.IsType<QueryError.NotFound>(Assert.IsType<Result<Release, QueryError>.Failure>(result).Error);
+    }
+
+    [Fact]
+    public void FindReleaseByQuery_LatestUsesReleaseOrderRatherThanCatalogOrder()
+    {
+        var releaseManager = new ReleaseManagerBuilder().Build();
+
+        var result = releaseManager.ResolveReleaseQuery(["latest", "rc"], ["4.1-rc1", "4.2-rc1", "4.1-rc2"]);
+
+        Assert.Equal("4.2-rc1-standard", Assert.IsType<Result<Release, QueryError>.Success>(result).Value.ReleaseNameWithRuntime);
+    }
+
+    [Fact]
+    public void FilterReleasesByQuery_LatestReturnsTheSelectedRelease()
+    {
+        var releaseManager = new ReleaseManagerBuilder().Build();
+        string[] releases = ["4.1-rc1", "4.2-rc1", "4.1-rc2"];
+
+        Assert.Equal(["4.2-rc1"], releaseManager.FilterReleasesByQuery(["rc", "latest"], releases));
+    }
+
+    [Theory]
+    [InlineData("latest", "4.1")]
+    [InlineData("4.1", "latest")]
+    [InlineData("latest", "latest")]
+    [InlineData("latest", "stable", "rc")]
+    public void FindReleaseByQuery_LatestRejectsConflictingTerms(params string[] query)
+    {
+        var releaseManager = new ReleaseManagerBuilder().Build();
+
+        Assert.IsType<QueryError.InvalidQuery>(Assert.IsType<Result<Release, QueryError>.Failure>(
+            releaseManager.ResolveReleaseQuery(query, TestReleases.ToArray())).Error);
     }
 
 
@@ -310,10 +365,8 @@ public class QueryTests
         Assert.Equal("4.5-stable-standard", result.ReleaseNameWithRuntime);
     }
 
-    [Theory]
-    [InlineData("4.5")]
-    [InlineData("4.5-stable")]
-    public void FindReleaseByQuery_FuzzyMinorQueryStillSelectsLatestStablePatch(string query)
+    [Fact]
+    public void FindReleaseByQuery_FuzzyMinorQueryStillSelectsLatestStablePatch()
     {
         var releaseNames = new[]
         {
@@ -325,7 +378,7 @@ public class QueryTests
 
         var releaseManager = new ReleaseManagerBuilder().Build();
 
-        var result = releaseManager.TryFindReleaseByQuery([query], releaseNames);
+        var result = releaseManager.TryFindReleaseByQuery(["4.5"], releaseNames);
 
         Assert.NotNull(result);
         Assert.Equal("4.5.2-stable-standard", result.ReleaseNameWithRuntime);

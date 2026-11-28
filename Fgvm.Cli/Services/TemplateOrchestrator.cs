@@ -136,25 +136,30 @@ public sealed class TemplateOrchestrator(
                 throw new InvalidOperationException("Unexpected Result type");
         }
 
-        if (installations.Count == 0)
+        if (installations is [])
         {
+            if (query is not [])
+            {
+                throw new ArgumentException(
+                    $"Couldn't find any export templates with query `{string.Join(' ', query)}`. Please try again.");
+            }
+
             console.MarkupLine(Messages.NoTemplatesToRemove);
             return new Result<IReadOnlyList<TemplateInstallation>, TemplateRegistryError>.Success([]);
         }
 
         var installedReleaseNames = installations.Select(installation => installation.ReleaseNameWithRuntime).ToArray();
         var filtered = releaseManager.FilterReleasesByQueryWithoutPlatform(query, installedReleaseNames).ToArray();
-        if (filtered.Length == 0)
+        if (filtered is [])
         {
-            console.MarkupLine(Messages.NoTemplatesMatchingQuery(string.Join(' ', query)));
-            return new Result<IReadOnlyList<TemplateInstallation>, TemplateRegistryError>.Success([]);
+            throw new ArgumentException($"Couldn't find any export templates with query `{string.Join(' ', query)}`. Please try again.");
         }
 
         IEnumerable<string> releasesToRemove;
-        if (filtered.Length == 1)
+        if (filtered is [var match])
         {
             releasesToRemove = filtered;
-            console.MarkupLine(Messages.FoundExactTemplateMatch(filtered[0]));
+            console.MarkupLine(Messages.FoundExactTemplateMatch(match));
         }
         else
         {
@@ -228,13 +233,16 @@ public sealed class TemplateOrchestrator(
         }
 
         var filtered = releaseManager.FilterReleasesByQueryWithoutPlatform(query, installedReleaseNames).ToArray();
-        if (filtered.Length == 0)
+        return filtered switch
         {
-            return new Result<Release, TemplateInstallationError>.Failure(
-                new TemplateInstallationError.NotFound(string.Join(' ', query)));
-        }
-
-        return CreateTemplateRelease(SelectBestLocalTemplateMatch(filtered, query));
+            [] => new Result<Release, TemplateInstallationError>.Failure(
+                new TemplateInstallationError.NotFound(string.Join(' ', query))),
+            [var match] => CreateTemplateRelease(match),
+            _ when !console.Profile.Capabilities.Interactive => new Result<Release, TemplateInstallationError>.Failure(
+                new TemplateInstallationError.InvalidQuery(
+                    Messages.AmbiguousQueryInNonInteractiveShell("fgvm template install", string.Join(' ', query), filtered))),
+            _ => CreateTemplateRelease(await Install.CreateVersionSelectionPrompt(filtered).ShowAsync(console, cancellationToken))
+        };
     }
 
     private Result<Release, TemplateInstallationError> CreateTemplateRelease(string releaseNameWithRuntime) =>
@@ -247,22 +255,4 @@ public sealed class TemplateOrchestrator(
                     new TemplateInstallationError.InvalidQuery($"Invalid Godot version: {releaseNameWithRuntime}")),
             _ => throw new InvalidOperationException("Unexpected Result type")
         };
-
-    private static string SelectBestLocalTemplateMatch(string[] filteredReleaseNames, string[] query)
-    {
-        if (HasRuntimeFilter(query))
-        {
-            return filteredReleaseNames[0];
-        }
-
-        return filteredReleaseNames.FirstOrDefault(name =>
-                   name.Split('-', StringSplitOptions.RemoveEmptyEntries)
-                       .Contains(RuntimeEnvironment.Standard.Name(), StringComparer.OrdinalIgnoreCase)) ??
-               filteredReleaseNames[0];
-    }
-
-    private static bool HasRuntimeFilter(string[] query) =>
-        query.SelectMany(part => part.Split('-', StringSplitOptions.RemoveEmptyEntries))
-            .Any(part => part.Equals(RuntimeEnvironment.Mono.Name(), StringComparison.OrdinalIgnoreCase) ||
-                         part.Equals(RuntimeEnvironment.Standard.Name(), StringComparison.OrdinalIgnoreCase));
 }

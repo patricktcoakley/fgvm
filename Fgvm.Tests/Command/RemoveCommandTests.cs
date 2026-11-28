@@ -74,17 +74,18 @@ public class RemoveCommandTests : IDisposable
             _mockLogger.Object);
 
     [Fact]
-    public async Task Remove_WithNoInstallations_ShowsNoInstallationsMessage()
+    public async Task Remove_WithNoInstallationsAndQuery_ThrowsNotFound()
     {
         SetupInstallations([]);
 
-        await _removeCommand.Remove(cancellationToken: CancellationToken.None, query: ["some-query"]);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _removeCommand.Remove(cancellationToken: CancellationToken.None, query: ["some-query"]));
 
-        _mockHostSystem.Verify(x => x.RemoveSymbolicLinks(), Times.Once);
+        _mockHostSystem.Verify(x => x.RemoveSymbolicLinks(), Times.Never);
     }
 
     [Fact]
-    public async Task Remove_WithQueryThatMatchesNothing_ShowsNotFoundMessage()
+    public async Task Remove_WithQueryThatMatchesNothing_ThrowsNotFound()
     {
         var installedVersions = new[] { "4.3.0-stable", "4.2.0-stable" };
         var query = new[] { "5.0" };
@@ -93,7 +94,8 @@ public class RemoveCommandTests : IDisposable
         _mockReleaseManager.Setup(x => x.FilterReleasesByQuery(query, installedVersions, false))
             .Returns(Array.Empty<string>());
 
-        await _removeCommand.Remove(cancellationToken: CancellationToken.None, query: query);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _removeCommand.Remove(cancellationToken: CancellationToken.None, query: query));
 
         // Should not attempt to delete anything
         _mockHostSystem.Verify(x => x.RemoveSymbolicLinks(), Times.Never);

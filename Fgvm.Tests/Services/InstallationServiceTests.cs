@@ -126,8 +126,10 @@ public class InstallationServiceTests
         releaseCatalog.Verify(x => x.FindOrHydrateArtifact(It.IsAny<Release>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
-    public async Task InstallByQueryAsync_MissingTripletDoesNotInstallANearbyPatchAfterRefresh()
+    [Theory]
+    [InlineData("4.5-stable")]
+    [InlineData("4.5-stable-standard")]
+    public async Task InstallByQueryAsync_MissingReleaseNameDoesNotInstallANearbyPatchAfterRefresh(string name)
     {
         var releaseManager = new Godot.ReleaseManager.ReleaseManagerBuilder().Build();
         var releaseCatalog = new Mock<IReleaseCatalog>();
@@ -137,10 +139,10 @@ public class InstallationServiceTests
             .ReturnsAsync(new Result<string[], NetworkError>.Success(["4.5.2-stable"]));
         var service = CreateService(releaseManager, releaseCatalog.Object);
 
-        var result = await service.InstallByQueryAsync(["4.5-stable-standard"], new Progress<OperationProgress<InstallationStage>>());
+        var result = await service.InstallByQueryAsync([name], new Progress<OperationProgress<InstallationStage>>());
 
         var failure = Assert.IsType<Result<InstallationOutcome, InstallationError>.Failure>(result);
-        Assert.Equal("4.5-stable-standard", Assert.IsType<InstallationError.NotFound>(failure.Error).Version);
+        Assert.Equal(name, Assert.IsType<InstallationError.NotFound>(failure.Error).Version);
         releaseCatalog.Verify(x => x.ReadReleaseIds(ReleaseFetchMode.ForceRemote, It.IsAny<CancellationToken>()), Times.Once);
         releaseCatalog.Verify(x => x.FindOrHydrateArtifact(It.IsAny<Release>(), It.IsAny<CancellationToken>()), Times.Never);
     }

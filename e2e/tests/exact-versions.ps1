@@ -191,6 +191,127 @@ Suite "exact versions" {
         }
     }
 
+    Test "a release name selects the same installation across commands" {
+        Use-ComparisonFixtures
+        $base = Add-FixtureInstallation "4.5-stable"
+        $patch = Add-FixtureInstallation "4.5.1-stable" -Default
+        $mono = Add-FixtureInstallation "4.5-stable" "mono"
+        $templatesRoot = Join-Path $Context.RootPath "godot-export-templates"
+        $environment = @{ FGVM_GODOT_EXPORT_TEMPLATES_DIR = $templatesRoot }
+        $baseTemplate = Join-Path $templatesRoot "4.5.stable"
+        $monoTemplate = Join-Path $templatesRoot "4.5.stable.mono"
+        $seedTemplate = Run -Environment $environment -Arguments @("template", "install", $mono.Name)
+        Assert.ExitCode 0 $seedTemplate "seed competing Mono templates"
+
+        $search = Run "search" "--json" "4.5-stable"
+        $set = Run "set" "4.5-stable"
+        $default = Run "which"
+        $which = Run "which" "4.5-stable"
+        $godot = Run "godot" "--attached" "--query" "4.5-stable" "--args" "--fgvm-mock-print-directory"
+        $projectPath = Join-Path $Context.WorkPath "exact-name-project"
+        New-Item -ItemType Directory -Path $projectPath -Force | Out-Null
+        $local = Run -Cwd $projectPath "local" "4.5-stable"
+        $templateInstall = Run -Environment $environment -Arguments @("template", "install", "4.5-stable")
+        Assert.ExitCode 0 $templateInstall "template install exact release name"
+        Assert.Equal "mock export template for 4.5-stable standard" (File.Read (Join-Path $baseTemplate "mock-template.txt"))
+        $templateRemove = Run -Environment $environment -Arguments @("template", "remove", "4.5-stable")
+        $remove = Run "remove" "4.5-stable"
+        $list = Run "list" "--json"
+
+        Assert.ExitCode 0 $search "search exact release name"
+        Assert.Equal @("4.5-stable") @((Json $search.Stdout) | ForEach-Object { $_.name })
+        Assert.ExitCode 0 $set "set exact release name"
+        Assert.ExitCode 0 $default "which after setting the default"
+        Assert.Equal $base.ExecutablePath ($default.Stdout.Trim())
+        Assert.ExitCode 0 $which "which exact release name"
+        Assert.Equal ([System.IO.Path]::GetFullPath($base.ExecutablePath)) ([System.IO.Path]::GetFullPath($which.Stdout.Trim()))
+        Assert.ExitCode 0 $godot "launch exact release name"
+        Assert.Contains $base.Name $godot.Stdout
+        Assert.NotContains $patch.Name $godot.Stdout
+        Assert.ExitCode 0 $local "local exact release name"
+        Assert.Equal $base.Name (File.Read (Join-Path $projectPath ".fgvm-version")).Trim()
+        Assert.ExitCode 0 $templateRemove "template remove exact release name"
+        Assert.False (Test-Path -LiteralPath $baseTemplate)
+        Assert.True (Test-Path -LiteralPath $monoTemplate -PathType Container)
+        Assert.ExitCode 0 $remove "remove exact release name"
+        Assert.False (Test-Path -LiteralPath $base.InstallationPath)
+        Assert.True (Test-Path -LiteralPath $patch.InstallationPath)
+        Assert.True (Test-Path -LiteralPath $mono.InstallationPath)
+        Assert.ContainsAll @((Json $list.Stdout).name) $patch.Name $mono.Name
+    }
+
+    foreach ($case in @(
+        @{ Query = @("4.5-stable-mono"); Release = "4.5-stable" },
+        @{ Query = @("4.5", "mono"); Release = "4.5.1-stable" },
+        @{ Query = @("latest", "mono"); Release = "4.6.2-stable" }
+    )) {
+        Test "Mono search '$($case.Query -join ' ')' returns a reusable release name" {
+            Use-ComparisonFixtures
+            $standard = Add-FixtureInstallation $case.Release -Default
+            $search = Run -Arguments (@("search", "--json") + $case.Query)
+            Assert.ExitCode 0 $search "search for Mono"
+            $name = @((Json $search.Stdout).name)[0]
+            Assert.Equal "$($case.Release)-mono" $name
+
+            $install = Run "install" $name
+            Assert.ExitCode 0 $install "install the displayed release name"
+            $installed = Run "list" "--json"
+            Assert.ExitCode 0 $installed "list after installing Mono"
+            Assert.ContainsAll @((Json $installed.Stdout).name) $name $standard.Name
+
+            $remove = Run "remove" $name
+            Assert.ExitCode 0 $remove "remove the displayed release name"
+            $remaining = Run "list" "--json"
+            Assert.ExitCode 0 $remaining "list after removing Mono"
+            Assert.Equal @($standard.Name) @((Json $remaining.Stdout).name)
+        }
+    }
+
+    Test "a searched release name installs and removes the same release" {
+        Use-ComparisonFixtures
+        $patch = Add-FixtureInstallation "4.5.1-stable" -Default
+
+        $search = Run "search" "--json" "4.5-stable"
+        $install = Run "install" "4.5-stable"
+        $installed = Run "list" "--json"
+        $remove = Run "remove" "4.5-stable"
+        $remaining = Run "list" "--json"
+
+        Assert.ExitCode 0 $search "search the base release name"
+        Assert.Equal @("4.5-stable") @((Json $search.Stdout) | ForEach-Object { $_.name })
+        Assert.ExitCode 0 $install "install the base release name"
+        Assert.Contains "4.5-stable-standard" $install.Stdout
+        Assert.ContainsAll @((Json $installed.Stdout).name) "4.5-stable-standard" $patch.Name
+        Assert.ExitCode 0 $remove "remove the base release name"
+        Assert.Equal @($patch.Name) @((Json $remaining.Stdout).name)
+    }
+
+    Test "a failed exact release name does not offer an installed patch" {
+        Use-ComparisonFixtures
+        $patch = Add-FixtureInstallation "4.5.1-stable" -Default
+        $projectPath = Join-Path $Context.WorkPath "failed-exact-name"
+        New-Item -ItemType Directory -Path $projectPath -Force | Out-Null
+
+        $fixtureRoot = Split-Path -Parent $Context.FixtureManifestPath
+        $manifest = Manifest.From $Context.FixtureManifestPath
+        foreach ($artifact in $manifest["artifacts"]) {
+            $artifact["zipPath"] = [System.IO.Path]::GetFullPath($artifact["zipPath"], $fixtureRoot)
+            if ($artifact["releaseName"] -eq "4.5-stable" -and $artifact["runtime"] -eq "standard") {
+                $artifact["zipPath"] = Join-Path $Context.WorkPath "missing-exact-name.zip"
+            }
+        }
+        $failedManifest = Join-Path $Context.WorkPath "failed-exact-name-manifest.json"
+        Manifest.Write $failedManifest $manifest
+
+        $local = Run -Cwd $projectPath -Environment @{ FGVM_INTEGRATION_FIXTURE_MANIFEST = $failedManifest } -Arguments @("local", "4.5-stable")
+        $output = $local.Stdout + $local.Stderr
+
+        Assert.ExitCode 1 $local "failed exact release-name installation"
+        Assert.NotContains "Choose from installed" $output
+        Assert.False (File.Exists (Join-Path $projectPath ".fgvm-version"))
+        Assert.True (Test-Path -LiteralPath $patch.InstallationPath)
+    }
+
     foreach ($pin in @("", "4.5", "4.5-stable", "4.7-dev-mono")) {
         Test "invalid pin '$pin' never falls back to project detection or the default" {
             $installed = Add-FixtureInstallation "4.5-stable" -Default

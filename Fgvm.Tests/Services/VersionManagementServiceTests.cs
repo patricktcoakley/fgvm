@@ -734,11 +734,10 @@ public class VersionManagementServiceTests
         Assert.Contains("`.fgvm-version` file in current directory", _console.Output);
     }
 
-    [Theory]
-    [InlineData("4.5")]
-    [InlineData("4.5-stable")]
-    public async Task SetLocalVersionAsync_WritesTheResolvedReleaseInsteadOfTheQuery(string query)
+    [Fact]
+    public async Task SetLocalVersionAsync_WritesTheResolvedReleaseInsteadOfTheQuery()
     {
+        const string query = "4.5";
         const string resolvedVersion = "4.5.1-stable-standard";
         string[] installedVersions = ["4.5-stable-standard", resolvedVersion];
         SetupInstallations(installedVersions);
@@ -954,6 +953,7 @@ public class VersionManagementServiceTests
     [Theory]
     [InlineData("4.5", false)]
     [InlineData("4.5-stable", false)]
+    [InlineData("4.5-stable", true)]
     [InlineData("4.5-stable-standard", false)]
     [InlineData("4.5-stable-standard", true)]
     public async Task SetLocalVersionAsync_InstallationFailureOnlyOffersAnotherVersionForFuzzyQueries(string query, bool checksumFailure)
@@ -977,7 +977,7 @@ public class VersionManagementServiceTests
 
         var exception = await Record.ExceptionAsync(() => _service.SetLocalVersionAsync([query]));
 
-        if (query == "4.5-stable-standard")
+        if (query is "4.5-stable" or "4.5-stable-standard")
         {
             if (checksumFailure)
             {

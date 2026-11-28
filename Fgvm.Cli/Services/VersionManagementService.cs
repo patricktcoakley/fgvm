@@ -1079,7 +1079,7 @@ public class VersionManagementService(
             case Result<InstallationOutcome, InstallationError>.Failure(var error):
                 outputConsole.MarkupLine(Messages.FailedToInstallMatching(string.Join(" ", query)));
 
-                if (query is [var candidate] && Release.TryParseTriplet(candidate) is not null)
+                if (query is [var candidate] && Release.TryParseExactName(candidate) is not null)
                 {
                     throw CreateExactInstallationException(candidate, error);
                 }
