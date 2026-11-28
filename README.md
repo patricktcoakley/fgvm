@@ -308,11 +308,11 @@ available on newer targets, particularly macOS ARM64. Downloading an artifact fo
 
 ### Version Queries and Project Pins
 
-Version queries are case-insensitive. When selecting a release, short queries are fuzzy: `4.5`, `4.5 stable`, and `4.5-stable` select the latest stable 4.5 patch when available. In search, `4.5-stable` lists only the base 4.5 release, while `4.5 stable` also lists patches. For numbered prereleases, `4.8 beta 1` and `4.8 beta1` both request `beta1`, not `beta10`.
-A complete `major.minor[.patch]-release-runtime` triplet is exact and must match an available release. Numbered prereleases must include their number in a triplet, so use `4.8-dev4-mono` instead of `4.8-dev-mono`.
+Version queries are case-insensitive. `4.5` and `4.5 stable` can select a newer 4.5 patch. With an explicit release type, install ranks the version first, then the prerelease number. `4.8 beta 1` and `4.8 beta1` both match `beta1`, not `beta10`.
 
-In addition, `.fgvm-version` must contain an exact triplet. Replace older pins such as `4.5-stable` with the full release you intend to use, such as `4.5.2-stable-standard`; appending `-standard` to `4.5-stable` would pin `4.5-stable-standard`, not the latest 4.5 patch. Running `fgvm local` with a fuzzy query writes the resolved triplet; versions detected from `project.godot`
-remain compatible within the same major and minor version, but fgvm will not select a patch older than the project requests.
+A hyphenated release name is exact and is used on its own. `4.5-stable` means `4.5-stable-standard`. Use `4.5 stable` to follow patches. Prerelease names need a number, as in `4.8-dev4-mono`. Use `4.8 dev` to match any dev number.
+
+A `.fgvm-version` pin requires the full triplet, such as `4.5-stable-standard`. Running `fgvm local` with a fuzzy query writes the resolved triplet. Versions detected from `project.godot` stay within the same major and minor version and require at least the requested patch.
 
 ### Commands
 
@@ -324,8 +324,6 @@ fgvm --help
 
 Run `fgvm <command> --help` for command-specific syntax. The sections below provide the additional behavior and examples that are not included in the generated help.
 
-> **Note:** Many commands support short-form aliases for faster usage (e.g., `fgvm i` for `fgvm install`, `fgvm g` for `fgvm godot`).
-
 > **Note:** Commands with queries accept a variable number of words, so options must come before the query on those commands. Use `fgvm install --default 4.4.1` rather than `fgvm install 4.4.1 --default`, for example.
 > Everything after the query starts is read as another query word, so a trailing option never takes effect: some commands reject it as an invalid query word, and others ignore it and exit `0`.
 
@@ -335,16 +333,16 @@ Run `fgvm <command> --help` for command-specific syntax. The sections below prov
   It will automatically set the installed version as the default if it's the first installation. Use `--default` (or `-D`) to explicitly set the installed version as the default regardless of whether other versions are already installed.
   Use `--with-templates` to install the matching official export template package after editor installation succeeds. If template installation fails, fgvm keeps the editor installation and prints a warning.
   Use `--verbose` (or `-V`) to show each download source as it is tried, which is useful when diagnosing a slow or failing download.
-  See [Version Queries and Project Pins](#version-queries-and-project-pins) for how fuzzy queries and exact triplets are resolved.
+  See [Version Queries and Project Pins](#version-queries-and-project-pins) for query syntax.
     - Queries:
-        - `latest` or `latest standard` will install the latest stable, and `latest mono` will install the latest .NET stable.
-        - `4 mono` will grab the latest stable 4.x .NET release, `3.3 rc` will grab the latest rc of 3.3 standard, `1` would take the last stable version `1`, and so on.
+        - `latest` defaults to Stable and Standard. Add a type, runtime, or both in any order, as in `latest rc` or `latest mono`. Use `latest` in place of a version number.
+        - `4 mono` selects the latest stable 4.x .NET release. `3.3 rc` selects the latest 3.3 Standard RC.
     - Examples:
         - `fgvm install 4.3` - Install the preferred 4.3.x release, including a newer patch when available
         - `fgvm install 4.3 mono` - Install the preferred 4.3.x .NET release
         - `fgvm i --default latest` - Install latest stable standard and set as default
         - `fgvm install --with-templates 4.4.1` - Install the matching 4.4.1 editor and its export templates
-        - `fgvm install 4.5-stable-standard` - Install 4.5 stable standard, or fail if that exact release is unavailable
+        - `fgvm install 4.5-stable` - Install the exact 4.5 Standard release
 - `fgvm godot` or `fgvm g` [`-i|--interactive`] [`-a|--attached`] [`-P|--project`] [`--query <string>`] [`--args <string>`] runs the appropriate Godot version, or resolves the optional query against installed versions and launches that match. With the `--interactive` or `-i` flag, it will prompt the user to launch an installed version, even if a query is supplied. When run in a project directory with a `.fgvm-version`
   file, it will use that project-specific version. If no `.fgvm-version` file exists, it will use the global default version. The command will automatically detect and launch the project if a
   `project.godot` file is found.
@@ -374,23 +372,21 @@ Run `fgvm <command> --help` for command-specific syntax. The sections below prov
     - Every successful run writes a small versioned handoff manifest to `.fgvm-export.json`; `--manifest <path>` changes that location. It contains a unique run ID, the resolved Godot version, and each preset's export mode, final path, and kind. `--json` or `-j` also writes the same document to standard output and sends human-readable progress and errors to standard error, making it safe for scripts.
     - Options must appear before the optional version query, for example `fgvm export --archive --manifest artifacts.json 4.6 mono`.
 - `fgvm which` `[<...strings>]` displays the executable path for the effective Godot installation in the current directory: `.fgvm-version` first, then the global default. If query arguments are supplied, it resolves them against installed versions instead. The command prints only the executable path on success and exits non-zero when no version can be resolved.
-- `fgvm remove` or `fgvm r` [`--with-templates`] `[<...strings>]` prompts the user to select multiple installations to delete, or optionally takes a query to filter down to specific versions to delete. If there is only one match, it
-  will delete it directly. If there are multiple matches, it will prompt the user to select which ones to delete.
-    - For example, if you wanted to list all of the `4.y.z` versions to remove, you could just do `fgvm r 4` to list all of the 4 major releases. However, if you remove a specific version, like
-      `4.4.1-stable-mono`, it will just delete that version directly. Deleting the currently set version will unset it and you will need to set a new one.
-    - Use `--with-templates` to also remove the export templates matching each removed editor, such as `fgvm remove --with-templates 4.4.1`. Without it, removing an editor leaves its export
-      templates in place, and you would need `fgvm template remove` to clean them up separately.
+- `fgvm remove` or `fgvm r` [`--with-templates`] `[<...strings>]` removes matching installations. With no query, it considers all installations. It deletes a single match directly. Multiple matches require an interactive shell, and a query with no matches fails.
+    - `fgvm r 4` targets installed 4.x releases. Use `fgvm list` to inspect installations. Removing the default clears it.
+    - Use `--with-templates` to also remove the matching export templates, such as `fgvm remove --with-templates 4.4.1`. If no editor matches, it checks installed templates instead.
 - `fgvm logs` [`--json`] [`-l|--level <string>`] [`-m|--message <string>`] displays all of the logs, or optionally takes a level or message filter. Use `--json` to output in JSON format.
 - `fgvm search` or `fgvm s` [`-j|--json`] [`-F|--no-cache`] `[<...strings>]` takes an optional query to search available Godot versions. Use `--json` or `-j` to output in JSON format,
   and `--no-cache` or `-F` to force a remote refresh instead of using the local release cache.
     - Queries:
         - `4` would filter all 4.x releases, including "stable", "dev", etc.
-        - `4.2-rc` would only list the `4.2` `rc` releases, but `4.2 rc` would list all `4.2.x` releases with the `rc` release type, including `4.2.2-rc3`
-        - `4.8-beta1` would only list `4.8` `beta1` releases; `4.8 beta1` can also list a `4.8.x-beta1` patch release. Neither query matches `beta10`.
+        - `latest` shows the release that `install latest` would select. Mono results include `-mono` for use with `install` and `remove`.
+        - `4.2 rc` lists RC releases and patches in the 4.2 line. `4.2-rc` is invalid.
+        - `4.8-beta1` lists that exact release. `4.8 beta1` also matches 4.8 patches with `beta1`.
 - `fgvm template` or `fgvm t` manages Godot export templates.
-    - `fgvm template install` or `fgvm template i` [`--force`] [`-V|--verbose`] `[<...strings>]` installs the official export template package for an installed Godot version. With no query, fgvm prompts from local Godot installations. With a query, it resolves against local Godot installations only, such as `fgvm template install 4.4.1` or `fgvm template install 4.4.1 mono`. Use `--force` to replace export templates that are already installed for the selected version, and `--verbose` (or `-V`) to show each download source as it is tried.
+    - `fgvm template install` or `fgvm template i` [`--force`] [`-V|--verbose`] `[<...strings>]` installs templates for a local Godot editor. With no query or multiple matches, choose an editor in an interactive shell. Use `--force` to replace existing templates and `--verbose` to show download sources.
     - `fgvm template list` or `fgvm template l` [`-j|--json`] lists installed export template directories.
-    - `fgvm template remove` or `fgvm template r` `[<...strings>]` removes installed export template directories. With no query, fgvm prompts from installed export templates. With a query, it removes the exact match directly or prompts when multiple installed templates match.
+    - `fgvm template remove` or `fgvm template r` `[<...strings>]` removes a single matching template directly. Multiple matches require an interactive shell. With no query, it considers all installed templates. A query with no matches fails.
     - Template commands manage full official TPZ packages. They do not install or remove individual export target files inside a package.
 
 ### Export Templates
@@ -414,9 +410,9 @@ fgvm install --with-templates 4.4.1
 Use `template install` when the editor is already installed:
 
 ```shell
-fgvm template install 4.4.1
+fgvm template install 4.4.1-stable
 fgvm template list --json
-fgvm template remove 4.4.1
+fgvm template remove 4.4.1-stable
 ```
 
 Template installation queries intentionally resolve against local Godot editor installations. This prevents installing export templates for a version you are not managing locally with fgvm.

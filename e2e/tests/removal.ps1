@@ -52,8 +52,8 @@ Suite "removal" {
         $remove = Run "remove" "9.999"
         $list = Run "list" "--json"
 
-        Assert.ExitCode 0 $remove "fgvm remove 9.999"
-        Assert.Contains "Couldn't find any versions" $remove.Stdout
+        Assert.ExitCode 2 $remove "fgvm remove 9.999"
+        Assert.Contains "Couldn't find any versions" $remove.Stderr
         Assert.True (Test-Path -LiteralPath $stable.InstallationPath)
         Assert.Equal @($stable.Name) @((Json $list.Stdout).name)
     }
@@ -88,8 +88,8 @@ Suite "removal" {
     Test "handles removal from a fresh home" {
         $remove = Run "remove" "4.6"
 
-        Assert.ExitCode 0 $remove "fgvm remove with no installations"
-        Assert.Contains "No installations" $remove.Stdout
+        Assert.ExitCode 2 $remove "fgvm remove with no installations"
+        Assert.Contains "Couldn't find any versions" ($remove.Stdout + $remove.Stderr)
     }
 
     Test "cleans up after a removal that was interrupted" {

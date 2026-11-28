@@ -183,10 +183,20 @@ public sealed record Release : IComparable<Release>
     }
 
     internal static Release? TryParseTriplet(string versionString) =>
-        versionString.Split('-') is [_, _, _] && TryParse(versionString) is { } release &&
-        versionString.Equals(release.ReleaseNameWithRuntime, StringComparison.OrdinalIgnoreCase)
+        TryParseExactName(versionString, requireRuntime: true);
+
+    internal static Release? TryParseExactName(string versionString, bool requireRuntime = false)
+    {
+        if (TryParse(versionString) is not { } release)
+        {
+            return null;
+        }
+
+        return versionString.Equals(release.ReleaseNameWithRuntime, StringComparison.OrdinalIgnoreCase) ||
+               !requireRuntime && versionString.Equals(release.ReleaseName, StringComparison.OrdinalIgnoreCase)
             ? release
             : null;
+    }
 
     public static bool operator >=(Release left, Release right) =>
         left.CompareTo(right) >= 0;

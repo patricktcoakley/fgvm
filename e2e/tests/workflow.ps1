@@ -49,14 +49,18 @@ Suite "workflow" {
         Assert.Empty (Json $list.Stdout)
     }
 
-    Test "shorter queries stay fuzzy while numbered triplets install exactly" {
-        $stable = Run "install" "4.6-stable"
-        $dev = Run "install" "4.7-dev"
+    Test "space-separated queries stay fuzzy while release names install exactly" {
+        $missingStable = Run "install" "4.6-stable"
+        $incompleteDev = Run "install" "4.7-dev"
+        $stable = Run "install" "4.6" "stable"
+        $dev = Run "install" "4.7" "dev"
         $mono = Run "install" "4.7-dev1-mono"
         $list = Run "list" "--json"
 
-        Assert.ExitCode 0 $stable "fgvm install 4.6-stable"
-        Assert.ExitCode 0 $dev "fgvm install 4.7-dev"
+        Assert.ExitCode 2 $missingStable "fgvm install 4.6-stable"
+        Assert.ExitCode 2 $incompleteDev "fgvm install 4.7-dev"
+        Assert.ExitCode 0 $stable "fgvm install 4.6 stable"
+        Assert.ExitCode 0 $dev "fgvm install 4.7 dev"
         Assert.ExitCode 0 $mono "fgvm install 4.7-dev1-mono"
         Assert.ExitCode 0 $list "fgvm list --json"
         $installed = Json $list.Stdout

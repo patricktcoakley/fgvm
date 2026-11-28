@@ -147,15 +147,17 @@ public sealed class ReleaseManager(
         CancellationToken cancellationToken
     )
     {
+        IEnumerable<string> SearchNames(string[] releaseIds) =>
+            FilterReleasesByQueryCore(query, releaseIds, true, TryCreateRelease, qualifyMonoNames: true);
+
         var result = await releaseCatalog.ReadReleaseIds(fetchMode, cancellationToken);
         return result switch
         {
             Result<string[], NetworkError>.Success(var releases) =>
-                new Result<IEnumerable<string>, NetworkError>.Success(
-                    FilterReleasesByQuery(query, releases, true)),
+                new Result<IEnumerable<string>, NetworkError>.Success(SearchNames(releases)),
             Result<string[], NetworkError>.Failure(NetworkError.ManifestRefreshFailure(var releaseIds)) =>
                 new Result<IEnumerable<string>, NetworkError>.Failure(
-                    new NetworkError.ManifestRefreshFailure(FilterReleasesByQuery(query, releaseIds.ToArray(), true).ToArray())),
+                    new NetworkError.ManifestRefreshFailure(SearchNames(releaseIds.ToArray()).ToArray())),
             Result<string[], NetworkError>.Failure(var error) =>
                 new Result<IEnumerable<string>, NetworkError>.Failure(error),
             _ => throw new InvalidOperationException("Unexpected Result type")
@@ -176,44 +178,12 @@ public sealed class ReleaseManager(
         await downloadClient.DownloadZipFileAsync(filename, release, destinationPath, progress, cancellationToken);
 
     /// <inheritdoc />
-    public Result<Release, QueryError> ResolveReleaseQuery(string[] query, string[] releaseIds)
-    {
-        if (query.Length == 0)
-        {
-            return new Result<Release, QueryError>.Failure(new QueryError.EmptyQuery());
-        }
-
-        return FindReleaseByQuery(query, releaseIds, TryCreateRelease) switch
-        {
-            Result<Release?, QueryError>.Success({ } release) =>
-                new Result<Release, QueryError>.Success(release),
-            Result<Release?, QueryError>.Success =>
-                new Result<Release, QueryError>.Failure(new QueryError.NotFound(string.Join(" ", query))),
-            Result<Release?, QueryError>.Failure(var error) =>
-                new Result<Release, QueryError>.Failure(error),
-            _ => throw new InvalidOperationException("Unexpected Result type")
-        };
-    }
+    public Result<Release, QueryError> ResolveReleaseQuery(string[] query, string[] releaseIds) =>
+        FindReleaseByQuery(query, releaseIds, TryCreateRelease);
 
     /// <inheritdoc />
-    public Result<Release, QueryError> ResolveReleaseQueryWithoutPlatform(string[] query, string[] releaseIds)
-    {
-        if (query.Length == 0)
-        {
-            return new Result<Release, QueryError>.Failure(new QueryError.EmptyQuery());
-        }
-
-        return FindReleaseByQuery(query, releaseIds, TryCreateReleaseWithoutPlatform) switch
-        {
-            Result<Release?, QueryError>.Success({ } release) =>
-                new Result<Release, QueryError>.Success(release),
-            Result<Release?, QueryError>.Success =>
-                new Result<Release, QueryError>.Failure(new QueryError.NotFound(string.Join(" ", query))),
-            Result<Release?, QueryError>.Failure(var error) =>
-                new Result<Release, QueryError>.Failure(error),
-            _ => throw new InvalidOperationException("Unexpected Result type")
-        };
-    }
+    public Result<Release, QueryError> ResolveReleaseQueryWithoutPlatform(string[] query, string[] releaseIds) =>
+        FindReleaseByQuery(query, releaseIds, TryCreateReleaseWithoutPlatform);
 
     /// <inheritdoc />
     public IEnumerable<string> FilterReleasesByQuery(string[] query, string[] releaseNames, bool chronological = false)
@@ -341,32 +311,100 @@ public sealed class ReleaseManager(
     private IEnumerable<string> FilterReleasesByQueryCore(string[] query,
         string[] releaseNames,
         bool chronological,
-        Func<string, Release?> createRelease
+        Func<string, Release?> createRelease,
+        bool qualifyMonoNames = false
     )
     {
-        var parsedQuery = ParseReleaseQuery(NormalizeQuery(query));
+        return QueryMatches(query, releaseNames, createRelease,
+                chronological ? QueryMode.ChronologicalSearch : QueryMode.Search) switch
+            {
+                Result<IEnumerable<(string OriginalName, Release Release)>, QueryError>.Success(var matches) =>
+                    matches.Select(match => qualifyMonoNames && match.Release.IsDotNet
+                        ? match.Release.ReleaseNameWithRuntime
+                        : match.OriginalName),
+                Result<IEnumerable<(string OriginalName, Release Release)>, QueryError>.Failure(QueryError.InvalidQuery(var message)) =>
+                    throw new ArgumentException(message),
+                _ => throw new InvalidOperationException("Unexpected query result")
+            };
+    }
 
-        var filteredNames = releaseNames
-            .Where(x => x.StartsWith(parsedQuery.Version, StringComparison.OrdinalIgnoreCase))
-            .Where(x => parsedQuery.RuntimeFilter.Length == 0 ||
-                        x.Contains(parsedQuery.RuntimeFilter, StringComparison.OrdinalIgnoreCase));
-        var filtered = ResolveReleases(filteredNames, createRelease)
-            .Where(x => MatchesReleaseQuery(x.Release, parsedQuery));
+    private static Result<IEnumerable<(string OriginalName, Release Release)>, QueryError> QueryMatches(string[] query,
+        string[] releaseNames,
+        Func<string, Release?> createRelease,
+        QueryMode mode
+    ) => ParseQuery(query) switch
+    {
+        Result<ParsedReleaseQuery, QueryError>.Success(var parsed) =>
+            new Result<IEnumerable<(string OriginalName, Release Release)>, QueryError>.Success(
+                MatchParsedQuery(parsed, releaseNames, createRelease, mode)),
+        Result<ParsedReleaseQuery, QueryError>.Failure(var error) =>
+            new Result<IEnumerable<(string OriginalName, Release Release)>, QueryError>.Failure(error),
+        _ => throw new InvalidOperationException("Unexpected query result")
+    };
 
-        var sorted = chronological
-            ? filtered.OrderByDescending(x => x.Release)
-            : OrderBySelectionPreference(filtered, x => x.Release);
+    private static IEnumerable<(string OriginalName, Release Release)> MatchParsedQuery(ParsedReleaseQuery parsedQuery,
+        string[] releaseNames,
+        Func<string, Release?> createRelease,
+        QueryMode mode
+    )
+    {
+        if (parsedQuery.ExactRelease is { } exactRelease)
+        {
+            if (createRelease(exactRelease.ReleaseNameWithRuntime) is not { } release)
+            {
+                return [];
+            }
 
-        return sorted.Select(x => x.OriginalName);
+            return releaseNames.Where(name =>
+                    name.Equals(exactRelease.ReleaseName, StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals(exactRelease.ReleaseNameWithRuntime, StringComparison.OrdinalIgnoreCase))
+                .Select(name => (name, release));
+        }
+
+        if (parsedQuery.Latest)
+        {
+            return MatchFuzzyQuery(parsedQuery, releaseNames, createRelease, QueryMode.Selection).Take(1);
+        }
+
+        return MatchFuzzyQuery(parsedQuery, releaseNames, createRelease, mode);
+    }
+
+    private static IEnumerable<(string OriginalName, Release Release)> MatchFuzzyQuery(ParsedReleaseQuery parsedQuery,
+        string[] releaseNames,
+        Func<string, Release?> createRelease,
+        QueryMode mode
+    )
+    {
+        if (mode == QueryMode.Selection && parsedQuery.Type.Length == 0 && int.TryParse(parsedQuery.Version, out _))
+        {
+            parsedQuery = parsedQuery with { Type = "stable" };
+        }
+
+        var runtime = parsedQuery.RuntimeFilter.Length == 0 && mode == QueryMode.Selection
+            ? "standard"
+            : parsedQuery.RuntimeFilter;
+        var candidateNames = releaseNames.Where(name => name.StartsWith(parsedQuery.Version, StringComparison.OrdinalIgnoreCase));
+        var matches = ResolveReleases(candidateNames, createRelease, runtime)
+            .Where(match => MatchesReleaseQuery(match.Release, parsedQuery));
+
+        return mode == QueryMode.ChronologicalSearch || mode == QueryMode.Selection && parsedQuery.Type.Length > 0
+            ? matches.OrderByDescending(match => match.Release)
+            : OrderBySelectionPreference(matches, match => match.Release);
     }
 
     private static IEnumerable<(string OriginalName, Release Release)> ResolveReleases(IEnumerable<string> releaseNames,
-        Func<string, Release?> createRelease
+        Func<string, Release?> createRelease,
+        string runtime
     )
     {
+        var requestedRuntime = runtime == "mono" ? RuntimeEnvironment.Mono : RuntimeEnvironment.Standard;
         foreach (var name in releaseNames)
         {
-            if ((createRelease(name) ?? createRelease($"{name}-standard")) is { } release)
+            var hasRuntime = name.EndsWith("-standard", StringComparison.OrdinalIgnoreCase) ||
+                             name.EndsWith("-mono", StringComparison.OrdinalIgnoreCase);
+            var candidate = hasRuntime || requestedRuntime == RuntimeEnvironment.Standard ? name : $"{name}-mono";
+            if (createRelease(candidate) is { } release &&
+                (runtime.Length == 0 || release.RuntimeEnvironment == requestedRuntime))
             {
                 yield return (name, release);
             }
@@ -418,159 +456,104 @@ public sealed class ReleaseManager(
         };
     }
 
-    private Result<Release?, QueryError> FindReleaseByQuery(string[] query,
+    private static Result<Release, QueryError> FindReleaseByQuery(string[] query,
         string[] releaseNames,
         Func<string, Release?> createRelease
     )
     {
-        var normalizedQuery = NormalizeQuery(query);
-
-        // Handle exact triplet queries
-        if (normalizedQuery is [var candidate] && candidate.Split('-') is [_, _, _, ..])
+        if (query is [])
         {
-            if (Release.TryParseTriplet(candidate) is not { } exactRelease)
-            {
-                return new Result<Release?, QueryError>.Failure(new QueryError.InvalidQuery(
-                    $"Invalid arguments: `{query[0]}`. Use a complete release triplet, e.g. `4.5-stable-standard` or `4.8-dev4-mono`."));
-            }
-
-            return new Result<Release?, QueryError>.Success(
-                releaseNames.Contains(exactRelease.ReleaseName, StringComparer.OrdinalIgnoreCase)
-                    ? createRelease(exactRelease.ReleaseNameWithRuntime)
-                    : null);
+            return new Result<Release, QueryError>.Failure(new QueryError.EmptyQuery());
         }
 
-        var release = normalizedQuery switch
+        return QueryMatches(query, releaseNames, createRelease, QueryMode.Selection) switch
         {
-            // Handle latest stable standard
-            ["latest"] => TryFilterLatest("stable", "standard", releaseNames, createRelease),
-            // Handle latest stable by with runtime
-            ["latest", var releaseType and ("mono" or "standard")] => TryFilterLatest("stable", releaseType, releaseNames, createRelease),
-            // Handle latest standard with release type
-            ["latest", var releaseType] when ReleaseType.Prefixes.Contains(releaseType, StringComparer.OrdinalIgnoreCase)
-                => TryFilterLatest(releaseType, "standard", releaseNames, createRelease),
-            // Handle latest with release type and runtime
-            ["latest", var releaseType, var runtime] when ReleaseType.Prefixes.Contains(releaseType, StringComparer.OrdinalIgnoreCase) &&
-                                                          runtime is "mono" or "standard"
-                => TryFilterLatest(releaseType, runtime, releaseNames, createRelease),
-            // Explicit version, i.e. `4.2-stable(-mono)`
-            _ => null
+            Result<IEnumerable<(string OriginalName, Release Release)>, QueryError>.Success(var matches)
+                when matches.FirstOrDefault() is { Release: { } release } => release,
+            Result<IEnumerable<(string OriginalName, Release Release)>, QueryError>.Success =>
+                new Result<Release, QueryError>.Failure(new QueryError.NotFound(string.Join(' ', query))),
+            Result<IEnumerable<(string OriginalName, Release Release)>, QueryError>.Failure(var error) =>
+                new Result<Release, QueryError>.Failure(error),
+            _ => throw new InvalidOperationException("Unexpected query result")
         };
-
-        if (release is not null)
-        {
-            return new Result<Release?, QueryError>.Success(release);
-        }
-
-        return normalizedQuery switch
-        {
-            ["latest"] or ["latest", _] or ["latest", _, _] =>
-                new Result<Release?, QueryError>.Success(null),
-            _ => TryFilterRelease(normalizedQuery, releaseNames, createRelease)
-        };
-    }
-
-
-    private Result<Release?, QueryError> TryFilterRelease(string[] query,
-        string[] releaseNames,
-        Func<string, Release?> createRelease
-    )
-    {
-        // Only complete triplets resolve exactly; partial queries such as `4.5-stable` include newer 4.5 patches.
-        var parsedQuery = ParseReleaseQuery(query) with { ExactVersion = false };
-
-        var invalidArgs = ArgumentValidator.GetInvalidArguments(parsedQuery.Tokens);
-        if (invalidArgs.Count > 0)
-        {
-            return new Result<Release?, QueryError>.Failure(
-                new QueryError.InvalidQuery(
-                    $"Invalid arguments: {string.Join(", ", invalidArgs)}. Valid arguments are version numbers (e.g. `4`, `4.2`), release types ( {string.Join(", ", ReleaseType.Prefixes.Select(p => $"`{p}`"))}), and runtime environments (`mono`, `standard`)."));
-        }
-
-        var runtime = parsedQuery.RuntimeFilter is "mono"
-            ? RuntimeEnvironment.Mono
-            : RuntimeEnvironment.Standard;
-
-        if (parsedQuery.Type.Length == 0 && int.TryParse(parsedQuery.Version, out _))
-        {
-            parsedQuery = parsedQuery with { Type = "stable" };
-        }
-
-        var candidates = releaseNames
-            .Where(x => x.StartsWith(parsedQuery.Version))
-            .Select(releaseName => createRelease($"{releaseName}-{runtime.Name()}"))
-            .OfType<Release>()
-            .Where(release => MatchesReleaseQuery(release, parsedQuery));
-
-        var release = OrderBySelectionPreference(candidates, candidate => candidate).FirstOrDefault();
-
-        return new Result<Release?, QueryError>.Success(release);
     }
 
     private static string[] NormalizeQuery(string[] query) =>
         Array.ConvertAll(query, static token => token.ToLowerInvariant());
 
-    private static ParsedReleaseQuery ParseReleaseQuery(string[] query)
+    private static Result<ParsedReleaseQuery, QueryError> ParseQuery(string[] query)
     {
-        // The hyphen in `4.2-rc` limits search to version `4.2`; `4.2 rc` also matches patch releases.
-        var exactVersion = false;
-        var hasVersionBeforeType = false;
-        List<string> tokens = [];
-
-        foreach (var part in query)
+        if (query.Any(static token => token.Contains('-')))
         {
-            var hasHyphen = part.Contains('-');
-            var startsWithVersion = part.Length > 0 && char.IsDigit(part[0]);
-            if (hasHyphen && (!startsWithVersion || part.Contains("--") ||
-                              (part.EndsWith('-') && part.IndexOf('-') < part.Length - 1)))
+            if (query is [var name] && Release.TryParseExactName(name) is { } exact)
             {
-                tokens.Add(part);
-                continue;
+                return new ParsedReleaseQuery("", "", "", ExactRelease: exact);
             }
 
-            exactVersion |= startsWithVersion && hasHyphen;
-            foreach (var token in part.Split('-', StringSplitOptions.RemoveEmptyEntries))
-            {
-                // Join `rc 1` into `rc1` only after a version; in `rc 4`, the `4` is the version.
-                if (hasVersionBeforeType && tokens.Count > 0 &&
-                    ReleaseType.Prefixes.AsSpan(1).Contains(tokens[^1], StringComparer.Ordinal) &&
-                    token.All(c => c is >= '0' and <= '9'))
-                {
-                    tokens[^1] += token;
-                    continue;
-                }
-
-                tokens.Add(token);
-                hasVersionBeforeType |= char.IsDigit(token[0]);
-            }
+            return new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
+                $"Invalid release name `{string.Join(' ', query)}`. Use a complete release name such as `4.5-stable` or a full triplet such as `4.5-stable-standard`; use spaces for fuzzy queries."));
         }
 
-        string? runtime = null;
-        string? type = null;
+        var tokens = NormalizeQuery(query);
+        var latest = false;
+        var hasExtraToken = false;
         string? version = null;
+        var type = "";
+        var runtime = "";
 
-        foreach (var token in tokens)
+        for (var i = 0; i < tokens.Length; i++)
         {
-            if (runtime is null && token is ("mono" or "standard"))
+            var token = tokens[i];
+            switch (token)
             {
-                runtime = token;
-            }
-            else if (type is null && ReleaseType.Prefixes.Any(prefix => token.StartsWith(prefix, StringComparison.Ordinal)))
-            {
-                type = token;
-            }
-            else if (version is null && token != runtime && token != type)
-            {
-                version = token;
-            }
+                case "latest" when !latest:
+                    latest = true;
+                    break;
+                case "mono" or "standard" when runtime is "":
+                    runtime = token;
+                    break;
+                case var _ when type is "" &&
+                                ReleaseType.Prefixes.FirstOrDefault(candidate => token.StartsWith(candidate, StringComparison.Ordinal)) is { } prefix:
+                    type = token;
 
-            if (runtime is not null && type is not null && version is not null)
-            {
-                break;
+                    // After a version, a number can complete a prerelease type: `4.8 beta 1` means `4.8 beta1`.
+                    if (token == prefix && prefix is not "stable" && version is [var first, ..] && char.IsDigit(first) &&
+                        tokens.AsSpan(i + 1) is [var number, ..] && number.All(char.IsAsciiDigit))
+                    {
+                        type += number;
+                        i++;
+                    }
+
+                    break;
+                default:
+                    hasExtraToken = true;
+                    if (token != runtime && token != type)
+                    {
+                        version ??= token;
+                    }
+
+                    break;
             }
         }
 
-        return new ParsedReleaseQuery([.. tokens], version ?? "", type ?? "", runtime ?? "", exactVersion);
+        if (latest && hasExtraToken)
+        {
+            return new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
+                "`latest` accepts one release type and one runtime at most."));
+        }
+
+        if (ArgumentValidator.GetInvalidArguments(tokens) is { Count: > 0 } invalid)
+        {
+            return new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
+                $"Invalid arguments: {string.Join(", ", invalid)}. Valid arguments are version numbers (e.g. `4`, `4.2`), release types ({string.Join(", ", ReleaseType.Prefixes.Select(prefix => $"`{prefix}`"))}), and runtime environments (`mono`, `standard`)."));
+        }
+
+        if (latest && type is "")
+        {
+            type = "stable";
+        }
+
+        return new ParsedReleaseQuery(version ?? "", type, runtime, latest);
     }
 
     private static bool MatchesReleaseQuery(Release release, ParsedReleaseQuery query)
@@ -578,7 +561,7 @@ public sealed class ReleaseManager(
         var versionMatches = query.Version.Length == 0 ||
                              release.Version.StartsWith(query.Version, StringComparison.OrdinalIgnoreCase) &&
                              (release.Version.Length == query.Version.Length ||
-                              !query.ExactVersion && release.Version[query.Version.Length] == '.');
+                              release.Version[query.Version.Length] == '.');
         if (!versionMatches)
         {
             return false;
@@ -587,19 +570,6 @@ public sealed class ReleaseManager(
         return query.Type.Length == 0 || release.Type is { } type &&
             (query.Type.Equals(type.Value, StringComparison.OrdinalIgnoreCase) ||
              query.Type.Equals(type.ToString(), StringComparison.OrdinalIgnoreCase));
-    }
-
-    private Release? TryFilterLatest(string type,
-        string runtime,
-        string[] releaseNames,
-        Func<string, Release?> createRelease
-    )
-    {
-        var version = releaseNames
-            .OrderByDescending(x => x.Contains(type, StringComparison.InvariantCultureIgnoreCase))
-            .FirstOrDefault();
-
-        return createRelease($"{version}-{runtime}");
     }
 
     private static IOrderedEnumerable<T> OrderBySelectionPreference<T>(IEnumerable<T> source, Func<T, Release> releaseSelector) =>
@@ -611,11 +581,18 @@ public sealed class ReleaseManager(
             .ThenByDescending(item => releaseSelector(item).RuntimeEnvironment)
             .ThenByDescending(item => releaseSelector(item).ReleaseNameWithRuntime, StringComparer.Ordinal);
 
+    private enum QueryMode
+    {
+        Search,
+        ChronologicalSearch,
+        Selection
+    }
+
     private readonly record struct ParsedReleaseQuery(
-        string[] Tokens,
         string Version,
         string Type,
         string RuntimeFilter,
-        bool ExactVersion
+        bool Latest = false,
+        Release? ExactRelease = null
     );
 }

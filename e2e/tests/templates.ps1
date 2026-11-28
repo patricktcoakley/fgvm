@@ -35,10 +35,13 @@ Suite "export templates" {
         $standardPayload = Join-Path $standardPath "mock-template.txt"
         $monoPayload = Join-Path $monoPath "mock-template.txt"
 
-        $standardInstall = Run -Environment $environment -Arguments @("template", "install", "4.6.2")
+        $ambiguousInstall = Run -Environment $environment -Arguments @("template", "install", "4.6.2")
+        $standardInstall = Run -Environment $environment -Arguments @("template", "install", "4.6.2-stable")
         $monoInstall = Run -Environment $environment -Arguments @("t", "i", "4.6.2", "mono")
 
-        Assert.ExitCode 0 $standardInstall "fgvm template install 4.6.2"
+        Assert.ExitCode 2 $ambiguousInstall "fgvm template install 4.6.2 with multiple runtimes"
+        Assert.Contains "Narrow the query" $ambiguousInstall.Stderr
+        Assert.ExitCode 0 $standardInstall "fgvm template install 4.6.2-stable"
         Assert.ExitCode 0 $monoInstall "fgvm t i 4.6.2 mono"
         Assert.True (Test-Path -LiteralPath $standardPayload -PathType Leaf) "Standard template payload should be extracted."
         Assert.True (Test-Path -LiteralPath $monoPayload -PathType Leaf) "Mono template payload should be extracted."

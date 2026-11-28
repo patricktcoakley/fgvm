@@ -45,8 +45,13 @@ public sealed class RemoveCommand(
             cancellationToken.ThrowIfCancellationRequested();
             var installed = ListInstallations();
 
-            if (installed.Length == 0)
+            if (installed is [])
             {
+                if (query is not [] && !withTemplates)
+                {
+                    throw new ArgumentException($"Couldn't find any versions with query `{string.Join(' ', query)}`. Please try again.");
+                }
+
                 ClearDefault();
                 RemoveSymbolicLinks();
                 console.MarkupLine(Messages.NoInstallationsToRemove);
@@ -59,26 +64,25 @@ public sealed class RemoveCommand(
             }
 
             var filteredInstallations = releaseManager.FilterReleasesByQuery(query, installed).ToArray();
-            if (filteredInstallations.Length == 0)
+            if (filteredInstallations is [])
             {
                 var queryJoin = string.Join(' ', query);
                 logger.LogInformation("Query didn't find any installations: {QueryJoin}.", queryJoin);
-                console.MarkupLine(Messages.NoVersionsMatchingQuery(queryJoin));
                 if (withTemplates)
                 {
                     await RemoveTemplatesMatching(query, cancellationToken);
+                    return;
                 }
 
-                return;
+                throw new ArgumentException($"Couldn't find any versions with query `{queryJoin}`. Please try again.");
             }
 
             IEnumerable<string> versionsToDelete;
-            if (filteredInstallations.Length == 1)
+            if (filteredInstallations is [var versionToRemove])
             {
-                var versionToRemove = filteredInstallations[0];
                 logger.LogInformation("Automatically removing single matched version: {VersionToRemove}.", versionToRemove);
                 console.MarkupLine(Messages.FoundExactMatch(versionToRemove));
-                versionsToDelete = [versionToRemove];
+                versionsToDelete = filteredInstallations;
             }
             else
             {
@@ -161,11 +165,7 @@ public sealed class RemoveCommand(
             throw;
         }
         // Argument errors carry their own actionable message and exit code; the generic notice below would bury it.
-        catch (ArgumentException)
-        {
-            throw;
-        }
-        catch (Exception e)
+        catch (Exception e) when (e is not ArgumentException)
         {
             logger.LogError(e, "Error removing installations: {Message}", e.Message);
             console.MarkupLine(

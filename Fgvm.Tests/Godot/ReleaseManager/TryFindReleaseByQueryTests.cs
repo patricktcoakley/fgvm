@@ -96,7 +96,7 @@ public class TryFindReleaseByQueryTests
 
             var failure = Assert.IsType<Result<Release, QueryError>.Failure>(result);
             var invalid = Assert.IsType<QueryError.InvalidQuery>(failure.Error);
-            Assert.Contains("Invalid arguments:", invalid.Message);
+            Assert.Contains("Invalid release name", invalid.Message);
         }
     }
 
@@ -109,7 +109,7 @@ public class TryFindReleaseByQueryTests
 
         var failure = Assert.IsType<Result<Release, QueryError>.Failure>(result);
         var invalid = Assert.IsType<QueryError.InvalidQuery>(failure.Error);
-        Assert.Contains("Invalid arguments:", invalid.Message);
+        Assert.Contains("Invalid release name", invalid.Message);
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public class TryFindReleaseByQueryTests
 
         var failure = Assert.IsType<Result<Release, QueryError>.Failure>(result);
         var invalid = Assert.IsType<QueryError.InvalidQuery>(failure.Error);
-        Assert.Contains("Invalid arguments:", invalid.Message);
+        Assert.Contains("Invalid release name", invalid.Message);
     }
 
     [Fact]
@@ -263,16 +263,14 @@ public class TryFindReleaseByQueryTests
             Assert.IsType<Result<Release, QueryError>.Success>(result).Value.ReleaseNameWithRuntime);
     }
 
-    [Theory]
-    [InlineData("4.8-beta1", "mono")]
-    [InlineData("4.8-beta", "1", "mono")]
-    public void ResolveReleaseQuery_HyphenatedPrereleaseWithRuntime_SelectsExactRelease(params string[] query)
+    [Fact]
+    public void ResolveReleaseQuery_HyphenatedPrereleaseWithRuntime_SelectsExactRelease()
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
         string[] releases = ["4.8-beta10", "4.8-beta2", "4.8-beta1"];
 
-        var result = releaseManager.ResolveReleaseQuery(query, releases);
-        var withoutPlatform = releaseManager.ResolveReleaseQueryWithoutPlatform(query, releases);
+        var result = releaseManager.ResolveReleaseQuery(["4.8-beta1-mono"], releases);
+        var withoutPlatform = releaseManager.ResolveReleaseQueryWithoutPlatform(["4.8-beta1-mono"], releases);
 
         Assert.Equal("4.8-beta1-mono", Assert.IsType<Result<Release, QueryError>.Success>(result).Value.ReleaseNameWithRuntime);
         Assert.Equal("4.8-beta1-mono", Assert.IsType<Result<Release, QueryError>.Success>(withoutPlatform).Value.ReleaseNameWithRuntime);
@@ -280,7 +278,7 @@ public class TryFindReleaseByQueryTests
 
     [Theory]
     [InlineData("4.8", "beta1")]
-    [InlineData("4.8-beta1", "mono")]
+    [InlineData("4.8-beta1-mono")]
     public void ResolveReleaseQuery_NumberedPrereleaseDoesNotMatchLongerNumber(params string[] query)
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
@@ -291,7 +289,7 @@ public class TryFindReleaseByQueryTests
     }
 
     [Fact]
-    public void ResolveReleaseQuery_ExactTripletKeepsBaseReleaseWhilePartialQuerySelectsLatestPatch()
+    public void ResolveReleaseQuery_ReleaseNameAndTripletSelectTheSameBaseRelease()
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
         string[] releases = ["4.5.1-stable", "4.5-stable"];
@@ -300,7 +298,7 @@ public class TryFindReleaseByQueryTests
         var exact = releaseManager.ResolveReleaseQuery(["4.5-stable-standard"], releases);
         var missingExact = releaseManager.ResolveReleaseQuery(["4.5-stable-standard"], ["4.5.1-stable"]);
 
-        Assert.Equal("4.5.1-stable-standard", Assert.IsType<Result<Release, QueryError>.Success>(partial).Value.ReleaseNameWithRuntime);
+        Assert.Equal("4.5-stable-standard", Assert.IsType<Result<Release, QueryError>.Success>(partial).Value.ReleaseNameWithRuntime);
         Assert.Equal("4.5-stable-standard", Assert.IsType<Result<Release, QueryError>.Success>(exact).Value.ReleaseNameWithRuntime);
         Assert.IsType<QueryError.NotFound>(Assert.IsType<Result<Release, QueryError>.Failure>(missingExact).Error);
     }
@@ -405,12 +403,11 @@ public class TryFindReleaseByQueryTests
 
     [Theory]
     [InlineData(new[] { "4.5" }, "4.5.2-stable-standard")]
-    [InlineData(new[] { "4.5-stable" }, "4.5.2-stable-standard")]
+    [InlineData(new[] { "4.5-stable" }, "4.5-stable-standard")]
     [InlineData(new[] { "4.5", "stable", "standard" }, "4.5.2-stable-standard")]
     [InlineData(new[] { "4.5", "rc", "mono" }, "4.5-rc2-mono")]
-    [InlineData(new[] { "4.8-dev" }, "4.8-dev5-standard")]
     [InlineData(new[] { "4.8", "dev", "mono" }, "4.8-dev5-mono")]
-    public void ResolveReleaseQuery_PartialQueriesKeepFuzzyMatching(string[] query, string expectedRelease)
+    public void ResolveReleaseQuery_FuzzyQueriesAndExactNames(string[] query, string expectedRelease)
     {
         var releaseManager = new ReleaseManagerBuilder().Build();
 
