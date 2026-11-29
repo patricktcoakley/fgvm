@@ -222,7 +222,7 @@ Suite "exact versions" {
         Assert.Equal @("4.5-stable") @((Json $search.Stdout) | ForEach-Object { $_.name })
         Assert.ExitCode 0 $set "set exact release name"
         Assert.ExitCode 0 $default "which after setting the default"
-        Assert.Equal $base.ExecutablePath ($default.Stdout.Trim())
+        Assert.Equal ([System.IO.Path]::GetFullPath($base.ExecutablePath)) ([System.IO.Path]::GetFullPath($default.Stdout.Trim()))
         Assert.ExitCode 0 $which "which exact release name"
         Assert.Equal ([System.IO.Path]::GetFullPath($base.ExecutablePath)) ([System.IO.Path]::GetFullPath($which.Stdout.Trim()))
         Assert.ExitCode 0 $godot "launch exact release name"
@@ -253,7 +253,7 @@ Suite "exact versions" {
         Assert.ExitCode 0 $exact "set the exact release with two platform records"
         $default = Run "which"
         Assert.ExitCode 0 $default "which after selecting the host installation"
-        Assert.Equal $base.ExecutablePath ($default.Stdout.Trim())
+        Assert.Equal ([System.IO.Path]::GetFullPath($base.ExecutablePath)) ([System.IO.Path]::GetFullPath($default.Stdout.Trim()))
 
         $fuzzy = Run "set" "4.5"
         Assert.ExitCode 1 $fuzzy "set with two distinct host installations"
@@ -303,8 +303,8 @@ Suite "exact versions" {
 
         Assert.ExitCode 0 $latest "fgvm which latest mono"
         Assert.ExitCode 0 $fuzzy "fgvm which 4.5 mono"
-        Assert.Equal $mono.ExecutablePath ($latest.Stdout.Trim())
-        Assert.Equal $mono.ExecutablePath ($fuzzy.Stdout.Trim())
+        Assert.Equal ([System.IO.Path]::GetFullPath($mono.ExecutablePath)) ([System.IO.Path]::GetFullPath($latest.Stdout.Trim()))
+        Assert.Equal ([System.IO.Path]::GetFullPath($mono.ExecutablePath)) ([System.IO.Path]::GetFullPath($fuzzy.Stdout.Trim()))
         Assert.ExitCode 0 $local "fgvm local latest mono"
         Assert.Equal $mono.Name (File.Read (Join-Path $projectPath ".fgvm-version")).Trim()
         Assert.ExitCode 0 $list "fgvm list --json"
