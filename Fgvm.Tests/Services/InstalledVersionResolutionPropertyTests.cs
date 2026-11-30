@@ -88,7 +88,7 @@ public sealed class InstalledVersionResolutionPropertyTests
 
         var registry = new Mock<IInstallationRegistry>();
         var installations = installedVersions.Select(CreateInstallation).ToArray();
-        registry.Setup(x => x.ListInstallations())
+        registry.Setup(x => x.ListHostInstallations())
             .Returns(new Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(installations));
 
         foreach (var installation in installations)

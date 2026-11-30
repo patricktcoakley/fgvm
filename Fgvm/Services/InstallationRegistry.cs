@@ -22,6 +22,11 @@ public interface IInstallationRegistry
     Result<IReadOnlyList<Installation>, InstallationRegistryError> ListInstallations();
 
     /// <summary>
+    ///     Lists installations usable on the current host.
+    /// </summary>
+    Result<IReadOnlyList<Installation>, InstallationRegistryError> ListHostInstallations();
+
+    /// <summary>
     ///     Finds an installation for the current host target by release name.
     /// </summary>
     /// <param name="releaseNameWithRuntime">The release name with runtime suffix.</param>
@@ -82,7 +87,14 @@ public sealed class InstallationRegistry(
     private const string InstallationsDirectoryName = "installations";
 
     /// <inheritdoc />
-    public Result<IReadOnlyList<Installation>, InstallationRegistryError> ListInstallations()
+    public Result<IReadOnlyList<Installation>, InstallationRegistryError> ListInstallations() =>
+        ListInstallations(hostOnly: false);
+
+    /// <inheritdoc />
+    public Result<IReadOnlyList<Installation>, InstallationRegistryError> ListHostInstallations() =>
+        ListInstallations(hostOnly: true);
+
+    private Result<IReadOnlyList<Installation>, InstallationRegistryError> ListInstallations(bool hostOnly)
     {
         var documentResult = LoadDocument();
         return documentResult switch
@@ -91,6 +103,8 @@ public sealed class InstallationRegistry(
                 new Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(
                     document.Installations
                         .Select(kvp => ToInstalledGodot(kvp.Key, kvp.Value))
+                        .Where(installation => !hostOnly ||
+                            string.Equals(GetHostKey(installation.ReleaseNameWithRuntime), installation.Key, StringComparison.Ordinal))
                         .OrderByDescending(installation => Release.TryParse(installation.ReleaseNameWithRuntime))
                         .ThenBy(installation => installation.Target, StringComparer.Ordinal)
                         .ToArray()),
@@ -103,13 +117,12 @@ public sealed class InstallationRegistry(
     /// <inheritdoc />
     public Result<Installation, InstallationRegistryError> FindByReleaseName(string releaseNameWithRuntime)
     {
-        if (releaseManager.CreateRelease(releaseNameWithRuntime) is not Result<Release, ReleaseParseError>.Success(var release))
+        if (GetHostKey(releaseNameWithRuntime) is not { } key)
         {
             return new Result<Installation, InstallationRegistryError>.Failure(
                 new InstallationRegistryError.NotFound(releaseNameWithRuntime));
         }
 
-        var key = CreateKey(release.ReleaseNameWithRuntime, release.PlatformString);
         return LoadDocument() switch
         {
             Result<InstallationRegistryDocument, InstallationRegistryError>.Success(var document)
@@ -123,6 +136,11 @@ public sealed class InstallationRegistry(
             _ => throw new InvalidOperationException("Unexpected Result type")
         };
     }
+
+    private string? GetHostKey(string releaseNameWithRuntime) =>
+        releaseManager.CreateRelease(releaseNameWithRuntime) is Result<Release, ReleaseParseError>.Success(var release)
+            ? CreateKey(release.ReleaseNameWithRuntime, release.PlatformString)
+            : null;
 
     /// <inheritdoc />
     public Result<Installation, InstallationRegistryError> GetDefault() =>

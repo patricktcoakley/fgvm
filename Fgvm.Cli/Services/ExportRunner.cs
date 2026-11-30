@@ -12,7 +12,7 @@ internal interface IExportRunner
     Task<ExportRunResult> RunAsync(string projectRoot,
         GodotLaunchTarget launchTarget,
         IReadOnlyList<PlannedExportTarget> targets,
-        string manifestPath,
+        ExportManifestPath manifestPath,
         Action<string>? onTargetStarted,
         CancellationToken cancellationToken
     );
@@ -38,12 +38,12 @@ internal sealed class ExportRunner(
     public async Task<ExportRunResult> RunAsync(string projectRoot,
         GodotLaunchTarget launchTarget,
         IReadOnlyList<PlannedExportTarget> targets,
-        string manifestPath,
+        ExportManifestPath manifestPath,
         Action<string>? onTargetStarted,
         CancellationToken cancellationToken
     )
     {
-        SweepExportParents(targets, manifestPath);
+        SweepExportParents(targets, manifestPath.FullPath);
 
         await RunGodotAsync(
             launchTarget,
@@ -66,8 +66,14 @@ internal sealed class ExportRunner(
                     cancellationToken));
             }
 
+            if (ExportCommitter.CheckManifestPath(hostSystem, stagedTargets.Select(target => target.Artifact), manifestPath) is
+                { } manifestError)
+            {
+                throw new ConfigurationException($"Manifest path '{manifestPath.FullPath}' cannot be used. {manifestError.Reason}");
+            }
+
             var manifest = BuildManifest(projectRoot, launchTarget.VersionName, targets);
-            stagedTargets.Add(StageManifest(manifestPath, manifest.ToJson()));
+            stagedTargets.Add(StageManifest(manifestPath.FullPath, manifest.ToJson()));
 
             if (ExportCommitter.Commit(
                     hostSystem,
@@ -79,7 +85,7 @@ internal sealed class ExportRunner(
                 throw new ExportRunException("Export commit", error.Reason);
             }
 
-            return new ExportRunResult(manifest, Relative(projectRoot, manifestPath));
+            return new ExportRunResult(manifest, Relative(projectRoot, manifestPath.FullPath));
         }
         finally
         {

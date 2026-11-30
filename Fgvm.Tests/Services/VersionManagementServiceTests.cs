@@ -197,7 +197,7 @@ public class VersionManagementServiceTests
 
         await _service.ResolveVersionForLaunchAsync(true);
 
-        _mockInstallationRegistry.Verify(x => x.ListInstallations(), Times.Once);
+        _mockInstallationRegistry.Verify(x => x.ListHostInstallations(), Times.Once);
         Assert.DoesNotContain("No Godot versions installed", _console.Output);
     }
 
@@ -373,7 +373,6 @@ public class VersionManagementServiceTests
         _mockProjectManager.Setup(x => x.FindExplicitProjectInfo(It.IsAny<string>()))
             .Returns(ProjectFound(projectRelease));
         SetupInstallationsSequence(
-            [nearbyVersion],
             [nearbyVersion],
             [nearbyVersion],
             [nearbyVersion, pinnedVersion]);
@@ -1066,7 +1065,7 @@ public class VersionManagementServiceTests
         var initialInstalled = Array.Empty<string>();
         var postInstallInstalled = new[] { compatibleVersion };
 
-        SetupInstallationsSequence(initialInstalled, initialInstalled, postInstallInstalled);
+        SetupInstallationsSequence(initialInstalled, postInstallInstalled);
 
         _mockReleaseManager.SetupSequence(x => x.FindCompatibleVersionResult(projectVersion, false, It.IsAny<IEnumerable<string>>()))
             .Returns(CompatibleVersion(null))
@@ -1140,7 +1139,7 @@ public class VersionManagementServiceTests
         var initialInstalled = Array.Empty<string>();
         var postInstallInstalled = new[] { compatibleVersion };
 
-        SetupInstallationsSequence(initialInstalled, initialInstalled, postInstallInstalled);
+        SetupInstallationsSequence(initialInstalled, postInstallInstalled);
 
         _mockReleaseManager.SetupSequence(x => x.FindCompatibleVersionResult(projectVersion, false, It.IsAny<IEnumerable<string>>()))
             .Returns(CompatibleVersion(null))
@@ -1222,7 +1221,7 @@ public class VersionManagementServiceTests
     public async Task FindOrInstallCompatibleVersionAsync_RegistryReadFails_ReturnsTypedError()
     {
         var registryError = new InstallationRegistryError.ReadFailed(new FileOperationError.IoFailure("installations.json"));
-        _mockInstallationRegistry.Setup(x => x.ListInstallations())
+        _mockInstallationRegistry.Setup(x => x.ListHostInstallations())
             .Returns(new Result<IReadOnlyList<Installation>, InstallationRegistryError>.Failure(registryError));
 
         var result = await _service.FindOrInstallCompatibleVersionAsync("4.3", false, false);
@@ -1240,7 +1239,7 @@ public class VersionManagementServiceTests
         var initialInstalled = Array.Empty<string>();
         var postInstallInstalled = new[] { installedVersion };
 
-        SetupInstallationsSequence(initialInstalled, initialInstalled, postInstallInstalled);
+        SetupInstallationsSequence(initialInstalled, postInstallInstalled);
         _mockReleaseManager.SetupSequence(x => x.FindCompatibleVersionResult(
                 projectVersion, false, It.IsAny<IEnumerable<string>>()))
             .Returns(CompatibleVersion(null))
@@ -1397,7 +1396,7 @@ public class VersionManagementServiceTests
         var result = await _service.SetGlobalVersionAsync([]);
 
         Assert.Equal(mockRelease, result);
-        _mockInstallationRegistry.Verify(x => x.ListInstallations(), Times.Once);
+        _mockInstallationRegistry.Verify(x => x.ListHostInstallations(), Times.Once);
         _mockHostSystem.Verify(x => x.EnsureShim(It.IsAny<string>()), Times.Once);
         _mockHostSystem.Verify(x => x.CreateOrOverwriteShortcut(It.IsAny<string>()), Times.Once);
 
@@ -1437,7 +1436,7 @@ public class VersionManagementServiceTests
 
         await _service.ResolveVersionForLaunchAsync();
 
-        _mockInstallationRegistry.Verify(x => x.ListInstallations(), Times.Once);
+        _mockInstallationRegistry.Verify(x => x.ListHostInstallations(), Times.Once);
 
         var hasValidOutput = _console.Output.Contains("No current Godot version set") ||
                              _console.Output.Contains("Using project version") || _console.Output.Contains("Project requires") ||
@@ -1514,7 +1513,7 @@ public class VersionManagementServiceTests
     public async Task ResolveVersionForLaunchAsync_ExceptionThrown_ReturnsNullAndLogsError()
     {
         const string exceptionMessage = "Test exception";
-        _mockInstallationRegistry.Setup(x => x.ListInstallations())
+        _mockInstallationRegistry.Setup(x => x.ListHostInstallations())
             .Throws(new InvalidOperationException(exceptionMessage));
 
         var result = await _service.ResolveVersionForLaunchAsync();
@@ -1637,6 +1636,8 @@ public class VersionManagementServiceTests
     private void SetupInstallations(string[] releaseNames)
     {
         var installations = releaseNames.Select(CreateInstallation).ToArray();
+        _mockInstallationRegistry.Setup(x => x.ListHostInstallations())
+            .Returns(new Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(installations));
         _mockInstallationRegistry.Setup(x => x.ListInstallations())
             .Returns(new Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(installations));
 
@@ -1652,7 +1653,8 @@ public class VersionManagementServiceTests
 
     private void SetupInstallationsSequence(params string[][] releaseNameSequences)
     {
-        var sequence = _mockInstallationRegistry.SetupSequence(x => x.ListInstallations());
+        SetupInstallations(releaseNameSequences[0]);
+        var sequence = _mockInstallationRegistry.SetupSequence(x => x.ListHostInstallations());
         foreach (var releaseNames in releaseNameSequences)
         {
             sequence.Returns(
@@ -1681,8 +1683,11 @@ public class VersionManagementServiceTests
         }
     }
 
-    private static Installation CreateInstallation(string releaseName) =>
-        new($"{releaseName}@linux.x86_64", releaseName, "linux.x86_64", releaseName, null, null);
+    private static Installation CreateInstallation(string releaseName)
+    {
+        var target = releaseName.EndsWith("-mono", StringComparison.Ordinal) ? "mono_linux_x86_64" : "linux.x86_64";
+        return new(InstallationRegistry.CreateKey(releaseName, target), releaseName, target, releaseName, null, null);
+    }
 
     private static Result<ProjectLookup<Release>, ProjectError> ProjectMissing() =>
         new Result<ProjectLookup<Release>, ProjectError>.Success(new ProjectLookup<Release>.Missing());

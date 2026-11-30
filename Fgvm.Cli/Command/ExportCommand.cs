@@ -57,8 +57,13 @@ internal sealed class ExportCommand(
         {
             RequireProject(projectRoot);
             var targets = PlanTargets(projectRoot, output, archive ? GodotExportKind.Pack : GodotExportKind.Release);
-            var manifestPath = ResolveManifestPath(projectRoot, manifest ?? DefaultManifestPath, targets);
-            InvalidateManifest(manifestPath);
+            var manifestPath = ExportManifestPath.Resolve(projectRoot, manifest ?? DefaultManifestPath, targets,
+                hostSystem.SystemInfo.CurrentOS);
+            // Only delete recognized fgvm manifests from shared output directories before export.
+            if (!manifestPath.IsWithinSharedOutput(targets) || IsPreviousManifest(manifestPath))
+            {
+                InvalidateManifest(manifestPath);
+            }
 
             var release = await versionManagementService.PrepareLocalVersionAsync(
                 query is [] ? null : query,
@@ -204,33 +209,22 @@ internal sealed class ExportCommand(
             _ => throw new InvalidOperationException("Unexpected Godot version resolution result type.")
         };
 
-    private string ResolveManifestPath(string projectRoot,
-        string manifestPath,
-        IReadOnlyList<PlannedExportTarget> targets
-    )
+    private bool IsPreviousManifest(ExportManifestPath path)
     {
-        var resolved = Path.GetFullPath(Path.Combine(projectRoot, manifestPath));
-        var comparison = hostSystem.SystemInfo.CurrentOS == OS.Windows
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-
-        foreach (var target in targets)
+        if (hostSystem.OpenRead(path.FullPath) is not Result<Stream, FileOperationError>.Success(var stream))
         {
-            if (target.OwnsArtifactPath && PathsOverlap(resolved, target.ArtifactPath, comparison))
-            {
-                throw new ConfigurationException(
-                    $"Manifest path '{resolved}' conflicts with export preset '{target.Preset}'. Choose another manifest path.");
-            }
+            return false;
         }
 
-        return resolved;
+        using var input = stream;
+        return ExportManifestView.MatchesFormat(input);
     }
 
-    private void InvalidateManifest(string path)
+    private void InvalidateManifest(ExportManifestPath path)
     {
-        if (hostSystem.DeleteFileIfExists(path) is Result<Unit, FileOperationError>.Failure(var error))
+        if (hostSystem.DeleteFileIfExists(path.FullPath) is Result<Unit, FileOperationError>.Failure(var error))
         {
-            throw new ConfigurationException($"Could not invalidate the previous export manifest at '{path}': {error}");
+            throw new ConfigurationException($"Could not invalidate the previous export manifest at '{path.FullPath}': {error}");
         }
     }
 
@@ -242,14 +236,4 @@ internal sealed class ExportCommand(
                 throw new ConfigurationException($"Could not inspect '{path}': {error}"),
             _ => throw new InvalidOperationException("Unexpected filesystem inspection result type.")
         };
-
-    private static bool PathsOverlap(string first, string second, StringComparison comparison) =>
-        IsSameOrNested(first, second, comparison) || IsSameOrNested(second, first, comparison);
-
-    private static bool IsSameOrNested(string parent, string candidate, StringComparison comparison) =>
-        string.Equals(parent, candidate, comparison) ||
-        candidate.StartsWith(parent, comparison) &&
-        (Path.EndsInDirectorySeparator(parent) ||
-         candidate[parent.Length] == Path.DirectorySeparatorChar ||
-         candidate[parent.Length] == Path.AltDirectorySeparatorChar);
 }

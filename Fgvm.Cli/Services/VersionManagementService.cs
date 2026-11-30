@@ -351,8 +351,7 @@ public class VersionManagementService(
     {
         try
         {
-            var installations = ReadInstallations();
-            var installed = installations.Select(installation => installation.ReleaseNameWithRuntime).ToArray();
+            var installed = ReadInstallations().Select(installation => installation.ReleaseNameWithRuntime).ToArray();
             if (installed is [])
             {
                 logger.LogWarning("Tried to set a version when there were none installed.");
@@ -373,16 +372,6 @@ public class VersionManagementService(
             else
             {
                 var matches = releaseManager.FilterReleasesByQuery(query, installed).ToArray();
-                if (matches.Length > 1)
-                {
-                    var installedKeys = installations.Select(installation => installation.Key).ToHashSet(StringComparer.Ordinal);
-                    matches = matches.Distinct(StringComparer.OrdinalIgnoreCase)
-                        .Where(name => releaseManager.CreateRelease(name) is Result<Release, ReleaseParseError>.Success(
-                                           { ReleaseNameWithRuntime: var releaseName, PlatformString: var platform }) &&
-                                       installedKeys.Contains(InstallationRegistry.CreateKey(releaseName, platform)))
-                        .ToArray();
-                }
-
                 versionToSet = matches switch
                 {
                     [] => throw new ArgumentException($"Unable to find Godot release with query `{string.Join(" ", query)}`"),
@@ -514,7 +503,7 @@ public class VersionManagementService(
         try
         {
             IReadOnlyList<string> installed;
-            switch (installationRegistry.ListInstallations())
+            switch (installationRegistry.ListHostInstallations())
             {
                 case Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(var installations):
                     installed = installations.Select(installation => installation.ReleaseNameWithRuntime).ToArray();
@@ -581,7 +570,7 @@ public class VersionManagementService(
             };
 
             // Re-check for a matching version after installation
-            switch (installationRegistry.ListInstallations())
+            switch (installationRegistry.ListHostInstallations())
             {
                 case Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(var installations):
                     installed = installations.Select(installation => installation.ReleaseNameWithRuntime).ToArray();
@@ -831,7 +820,7 @@ public class VersionManagementService(
         ReadInstallations().Select(installation => installation.ReleaseNameWithRuntime).ToList();
 
     private IReadOnlyList<Installation> ReadInstallations() =>
-        installationRegistry.ListInstallations() switch
+        installationRegistry.ListHostInstallations() switch
         {
             Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(var installations) => installations,
             Result<IReadOnlyList<Installation>, InstallationRegistryError>.Failure =>

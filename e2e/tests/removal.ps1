@@ -92,6 +92,14 @@ Suite "removal" {
         Assert.Contains "Couldn't find any versions" ($remove.Stdout + $remove.Stderr)
     }
 
+    Test "rejects conflicting removal terms before handling an empty inventory" {
+        $environment = @{ FGVM_GODOT_EXPORT_TEMPLATES_DIR = (Join-Path $Context.RootPath "templates") }
+        $remove = Run -Environment $environment -Arguments @("remove", "--with-templates", "4.6", "mono", "standard")
+
+        Assert.ExitCode 2 $remove "fgvm remove with conflicting runtimes and no installations"
+        Assert.Contains "Conflicting runtimes" $remove.Stderr
+    }
+
     Test "cleans up after a removal that was interrupted" {
         $stable = Add-FixtureInstallation "4.6.2-stable" -Default
         $leftover = Join-Path $Context.InstallationsDirectoryPath "4.5-stable" ".fgvm-removing-00000000000000000000000000000000-macos.universal"

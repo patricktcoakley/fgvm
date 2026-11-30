@@ -9,7 +9,10 @@ internal sealed record StagedExportArtifact(
     string DestinationPath,
     ExportArtifactKind Kind,
     bool OwnsDestination
-);
+)
+{
+    internal bool IsMerged => Kind is ExportArtifactKind.Directory && !OwnsDestination;
+}
 
 internal sealed record ExportCommitError(string Path, string Reason);
 
@@ -82,14 +85,38 @@ internal static class ExportCommitter
         return null;
     }
 
-    private static bool IsMerged(StagedExportArtifact artifact) =>
-        artifact.Kind is ExportArtifactKind.Directory && !artifact.OwnsDestination;
+    internal static ExportCommitError? CheckManifestPath(IHostSystem hostSystem,
+        IEnumerable<StagedExportArtifact> artifacts,
+        ExportManifestPath manifestPath
+    )
+    {
+        foreach (var artifact in artifacts)
+        {
+            if (!artifact.IsMerged || !manifestPath.IsWithin(artifact.DestinationPath))
+            {
+                continue;
+            }
+
+            var files = new List<string>();
+            if (CollectFiles(hostSystem, artifact.StagedPath, string.Empty, files) is { } error)
+            {
+                return error;
+            }
+
+            if (files.Any(file => manifestPath.Overlaps(Path.Combine(artifact.DestinationPath, file))))
+            {
+                return new ExportCommitError(manifestPath.FullPath, "It conflicts with generated export output.");
+            }
+        }
+
+        return null;
+    }
 
     private static ExportCommitError? Backup(IHostSystem hostSystem,
         IDirectoryRemoval directoryRemoval,
         CommitState state
     ) =>
-        IsMerged(state.Artifact)
+        state.Artifact.IsMerged
             ? null
             : BackupWholeDestination(hostSystem, directoryRemoval, state);
 
@@ -149,7 +176,7 @@ internal static class ExportCommitter
     }
 
     private static ExportCommitError? Promote(IHostSystem hostSystem, CommitState state) =>
-        IsMerged(state.Artifact)
+        state.Artifact.IsMerged
             ? MergeFiles(hostSystem, state)
             : PromoteWholeArtifact(hostSystem, state);
 
@@ -300,7 +327,7 @@ internal static class ExportCommitter
         {
             var state = states[i];
 
-            if (IsMerged(state.Artifact) || !state.HasBackup && !state.Promoted)
+            if (state.Artifact.IsMerged || !state.HasBackup && !state.Promoted)
             {
                 continue;
             }

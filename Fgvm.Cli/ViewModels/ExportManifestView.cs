@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Fgvm.Cli.ViewModels;
@@ -27,4 +28,17 @@ internal readonly record struct ExportManifestView(
 ) : IJsonView<ExportManifestView>
 {
     internal const int CurrentVersion = 1;
+
+    internal static bool MatchesFormat(Stream input)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(input, JsonViewSerializerContext.Default.ExportManifestView) is
+                { ManifestVersion: > 0, RunId: var runId, Godot.Length: > 0, Targets.Count: > 0 } && runId != Guid.Empty;
+        }
+        catch (Exception exception) when (exception is JsonException or IOException)
+        {
+            return false;
+        }
+    }
 }

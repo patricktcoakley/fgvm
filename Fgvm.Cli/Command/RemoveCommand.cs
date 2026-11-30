@@ -43,17 +43,22 @@ public sealed class RemoveCommand(
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var installed = ListInstallations();
+            var installed = ReadHostInstallations();
+            var releaseNames = installed.Select(installation => installation.ReleaseNameWithRuntime).ToArray();
+            var filteredInstallations = releaseManager.FilterReleasesByQuery(query, releaseNames).ToArray();
 
-            if (installed is [])
+            if (installed.Count == 0)
             {
                 if (query is not [] && !withTemplates)
                 {
                     throw new ArgumentException($"Couldn't find any versions with query `{string.Join(' ', query)}`. Please try again.");
                 }
 
-                ClearDefault();
-                RemoveSymbolicLinks();
+                if (GetDefaultKey() is null)
+                {
+                    ClearDefault();
+                    RemoveSymbolicLinks();
+                }
                 console.MarkupLine(Messages.NoInstallationsToRemove);
                 if (withTemplates)
                 {
@@ -63,7 +68,6 @@ public sealed class RemoveCommand(
                 return;
             }
 
-            var filteredInstallations = releaseManager.FilterReleasesByQuery(query, installed).ToArray();
             if (filteredInstallations is [])
             {
                 var queryJoin = string.Join(' ', query);
@@ -95,7 +99,8 @@ public sealed class RemoveCommand(
                 versionsToDelete = await Prompts.Remove.ShowVersionRemovalPrompt(filteredInstallations, console, cancellationToken);
             }
 
-            var selectedInstallations = versionsToDelete.Select(FindInstallation).ToArray();
+            var selectedInstallations = versionsToDelete.Select(name => installed.First(installation =>
+                string.Equals(installation.ReleaseNameWithRuntime, name, StringComparison.OrdinalIgnoreCase))).ToArray();
             var templatesToRemove = withTemplates
                 ? FindTemplates(selectedInstallations)
                 : [];
@@ -148,7 +153,7 @@ public sealed class RemoveCommand(
             }
 
             removalService.WriteTemplateRemovalMessages(templatesToRemove);
-            if (removingDefault || ListInstallations().Length == 0)
+            if (removingDefault || defaultKey is null && ReadHostInstallations().Count == 0)
             {
                 logger.LogInformation("Removed the default or final installation, removing Godot symlinks.");
                 RemoveSymbolicLinks();
@@ -176,22 +181,12 @@ public sealed class RemoveCommand(
         }
     }
 
-    private string[] ListInstallations() =>
-        installationRegistry.ListInstallations() switch
+    private IReadOnlyList<Installation> ReadHostInstallations() =>
+        installationRegistry.ListHostInstallations() switch
         {
-            Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(var installations) =>
-                installations.Select(installation => installation.ReleaseNameWithRuntime).ToArray(),
+            Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(var installations) => installations,
             Result<IReadOnlyList<Installation>, InstallationRegistryError>.Failure =>
                 throw new InvalidOperationException("Unable to read installed Godot versions."),
-            _ => throw new InvalidOperationException("Unexpected Result type")
-        };
-
-    private Installation FindInstallation(string releaseNameWithRuntime) =>
-        installationRegistry.FindByReleaseName(releaseNameWithRuntime) switch
-        {
-            Result<Installation, InstallationRegistryError>.Success(var installation) => installation,
-            Result<Installation, InstallationRegistryError>.Failure =>
-                throw new InvalidOperationException($"Unable to find installed Godot version `{releaseNameWithRuntime}`."),
             _ => throw new InvalidOperationException("Unexpected Result type")
         };
 
