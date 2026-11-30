@@ -364,9 +364,9 @@ public class RemoveCommandTests : IDisposable
     [Fact]
     public async Task Remove_WithMultipleMatches_ShowsMultiSelectionPrompt()
     {
-        var installedVersions = new[] { "4.3.0-stable", "4.3.0-mono", "4.2.0-stable" };
+        var installedVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono", "4.2.0-stable" };
         var query = new[] { "4.3.0" };
-        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-mono" };
+        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono" };
 
         SetupInstallations(installedVersions);
         _mockReleaseManager.Setup(x => x.FilterReleasesByQuery(query, installedVersions, false))
@@ -424,9 +424,9 @@ public class RemoveCommandTests : IDisposable
     [Fact]
     public async Task Remove_WithMultipleSelections_RemovesAllSelectedVersions()
     {
-        var installedVersions = new[] { "4.3.0-stable", "4.3.0-mono", "4.2.0-stable" };
+        var installedVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono", "4.2.0-stable" };
         var query = new[] { "4.3" };
-        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-mono" };
+        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono" };
 
         SetupInstallations(installedVersions);
         _mockReleaseManager.Setup(x => x.FilterReleasesByQuery(query, installedVersions, false))
@@ -442,7 +442,7 @@ public class RemoveCommandTests : IDisposable
         // Mock user selecting both options and confirming
         testConsole.Input.PushKey(ConsoleKey.Spacebar); // Select first option (4.3.0-stable)
         testConsole.Input.PushKey(ConsoleKey.DownArrow); // Move to second option
-        testConsole.Input.PushKey(ConsoleKey.Spacebar); // Select second option (4.3.0-mono)
+        testConsole.Input.PushKey(ConsoleKey.Spacebar); // Select second option (4.3.0-stable-mono)
         testConsole.Input.PushKey(ConsoleKey.Enter); // Confirm selection
 
         var removeCommand = CreateRemoveCommandWithConsole(testConsole);
@@ -461,9 +461,9 @@ public class RemoveCommandTests : IDisposable
     [Fact]
     public async Task Remove_WithAmbiguousQueryOnANonInteractiveConsole_ThrowsWithAnActionableMessage()
     {
-        var installedVersions = new[] { "4.3.0-stable", "4.3.0-mono", "4.2.0-stable" };
+        var installedVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono", "4.2.0-stable" };
         var query = new[] { "4.3.0" };
-        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-mono" };
+        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono" };
 
         SetupInstallations(installedVersions);
         _mockReleaseManager.Setup(x => x.FilterReleasesByQuery(query, installedVersions, false))
@@ -477,7 +477,7 @@ public class RemoveCommandTests : IDisposable
             removeCommand.Remove(cancellationToken: CancellationToken.None, query: query));
 
         Assert.Contains("4.3.0-stable", exception.Message, StringComparison.Ordinal);
-        Assert.Contains("4.3.0-mono", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("4.3.0-stable-mono", exception.Message, StringComparison.Ordinal);
         Assert.Contains("not interactive", exception.Message, StringComparison.Ordinal);
         // The generic failure notice would bury the actionable message above.
         Assert.DoesNotContain("Something went wrong", testConsole.Output, StringComparison.Ordinal);
@@ -504,9 +504,9 @@ public class RemoveCommandTests : IDisposable
     [Fact]
     public async Task Remove_WhenUserCancelsPrompt_ThrowsOperationCanceledException()
     {
-        var installedVersions = new[] { "4.3.0-stable", "4.3.0-mono", "4.2.0-stable" };
+        var installedVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono", "4.2.0-stable" };
         var query = new[] { "4.3.0" };
-        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-mono" };
+        var filteredVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono" };
 
         SetupInstallations(installedVersions);
         _mockReleaseManager.Setup(x => x.FilterReleasesByQuery(query, installedVersions, false))
@@ -539,7 +539,7 @@ public class RemoveCommandTests : IDisposable
     [Fact]
     public async Task Remove_WithMultipleSelections_RemovesSymlinksWhenAllInstallationsRemoved()
     {
-        var installedVersions = new[] { "4.3.0-stable", "4.3.0-mono" };
+        var installedVersions = new[] { "4.3.0-stable", "4.3.0-stable-mono" };
         var query = Array.Empty<string>();
 
         SetupInstallations(installedVersions);
@@ -556,7 +556,7 @@ public class RemoveCommandTests : IDisposable
         // Mock user selecting all options and confirming
         testConsole.Input.PushKey(ConsoleKey.Spacebar); // Select first option (4.3.0-stable)
         testConsole.Input.PushKey(ConsoleKey.DownArrow); // Move to second option
-        testConsole.Input.PushKey(ConsoleKey.Spacebar); // Select second option (4.3.0-mono)
+        testConsole.Input.PushKey(ConsoleKey.Spacebar); // Select second option (4.3.0-stable-mono)
         testConsole.Input.PushKey(ConsoleKey.Enter); // Confirm selection
 
         var removeCommand = CreateRemoveCommandWithConsole(testConsole);
@@ -584,14 +584,11 @@ public class RemoveCommandTests : IDisposable
     private void SetupInstallations(string[] releaseNames)
     {
         var installations = CreateInstallations(releaseNames);
-        _mockInstallationRegistry.Setup(x => x.ListInstallations())
+        _mockInstallationRegistry.Setup(x => x.ListHostInstallations())
             .Returns(new Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(installations));
 
         foreach (var installation in installations)
         {
-            _mockInstallationRegistry.Setup(x => x.FindByReleaseName(installation.ReleaseNameWithRuntime))
-                .Returns(new Result<Installation, InstallationRegistryError>.Success(installation));
-
             _mockInstallationRegistry.Setup(x => x.Remove(installation.Key))
                 .Returns(new Result<Unit, InstallationRegistryError>.Success(Unit.Value));
         }
@@ -599,7 +596,7 @@ public class RemoveCommandTests : IDisposable
 
     private void SetupInstallationsSequence(params string[][] releaseNameSequences)
     {
-        var sequence = _mockInstallationRegistry.SetupSequence(x => x.ListInstallations());
+        var sequence = _mockInstallationRegistry.SetupSequence(x => x.ListHostInstallations());
         foreach (var releaseNames in releaseNameSequences)
         {
             sequence.Returns(new Result<IReadOnlyList<Installation>, InstallationRegistryError>.Success(CreateInstallations(releaseNames)));
@@ -608,9 +605,6 @@ public class RemoveCommandTests : IDisposable
         foreach (var releaseName in releaseNameSequences.SelectMany(x => x).Distinct())
         {
             var installation = CreateInstallation(releaseName);
-            _mockInstallationRegistry.Setup(x => x.FindByReleaseName(releaseName))
-                .Returns(new Result<Installation, InstallationRegistryError>.Success(installation));
-
             _mockInstallationRegistry.Setup(x => x.Remove(installation.Key))
                 .Returns(new Result<Unit, InstallationRegistryError>.Success(Unit.Value));
         }
@@ -619,8 +613,11 @@ public class RemoveCommandTests : IDisposable
     private static Installation[] CreateInstallations(IEnumerable<string> releaseNames) =>
         releaseNames.Select(CreateInstallation).ToArray();
 
-    private static Installation CreateInstallation(string releaseName) =>
-        new($"{releaseName}@linux.x86_64", releaseName, "linux.x86_64", releaseName, null, null);
+    private static Installation CreateInstallation(string releaseName)
+    {
+        var target = releaseName.EndsWith("-mono", StringComparison.Ordinal) ? "mono_linux_x86_64" : "linux.x86_64";
+        return new(InstallationRegistry.CreateKey(releaseName, target), releaseName, target, releaseName, null, null);
+    }
 
     private static TemplateInstallation CreateTemplateInstallation(string releaseName, string path) =>
         new("4.3.stable", releaseName, RuntimeEnvironment.Standard, path, null);

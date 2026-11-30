@@ -62,6 +62,22 @@ public class ReleaseQueryContractTests
         Assert.Throws<ArgumentException>(() => manager.FilterReleasesByQuery(query, releases).ToArray());
     }
 
+    [Theory]
+    [InlineData("4.1", "4.2")]
+    [InlineData("4.1", "mono", "standard")]
+    [InlineData("standard", "4.1", "MONO")]
+    [InlineData("4.1", "stable", "rc")]
+    [InlineData("rc2", "4.1", "RC1")]
+    public void ConflictingQueryTermsAreRejected(params string[] query)
+    {
+        string[] releases = ["4.1-rc1", "4.1-rc2", "4.1-stable", "4.2-stable"];
+        var manager = new ReleaseManagerBuilder().Build();
+
+        var failure = Assert.IsType<Result<Release, QueryError>.Failure>(manager.ResolveReleaseQuery(query, releases));
+        Assert.IsType<QueryError.InvalidQuery>(failure.Error);
+        Assert.Throws<ArgumentException>(() => manager.FilterReleasesByQuery(query, releases).ToArray());
+    }
+
     [Fact]
     public void ExactNamesAndFuzzyQueriesAlsoResolveAgainstInstalledTriplets()
     {

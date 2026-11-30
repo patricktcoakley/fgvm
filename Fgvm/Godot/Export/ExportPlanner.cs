@@ -32,7 +32,10 @@ internal sealed record PlannedExportTarget(
     ExportDestinationKind DestinationKind,
     GodotExportKind ExportKind,
     bool OwnsArtifactPath
-);
+)
+{
+    internal string ClaimedPath => OwnsArtifactPath ? ArtifactPath : Destination;
+}
 
 internal abstract record ExportPlanError
 {
@@ -122,10 +125,9 @@ internal static class ExportPlanner
                 return Failed(new ExportPlanError.InvalidDestination(preset.Name!, exception.Message));
             }
 
-            var claimed = target.OwnsArtifactPath ? target.ArtifactPath : target.Destination;
-            if (!TryClaim(claimedOutputs, claimed, target.Preset, comparison, out var conflict))
+            if (!TryClaim(claimedOutputs, target.ClaimedPath, target.Preset, comparison, out var conflict))
             {
-                return Failed(new ExportPlanError.DuplicateDestination(conflict!, target.Preset, claimed));
+                return Failed(new ExportPlanError.DuplicateDestination(conflict!, target.Preset, target.ClaimedPath));
             }
 
             targets.Add(target);
@@ -215,8 +217,7 @@ internal static class ExportPlanner
     {
         foreach (var existing in claimed)
         {
-            if (IsSameOrNested(existing.Path, path, comparison) ||
-                IsSameOrNested(path, existing.Path, comparison))
+            if (PathsOverlap(existing.Path, path, comparison))
             {
                 conflict = existing.Preset;
                 return false;
@@ -228,7 +229,10 @@ internal static class ExportPlanner
         return true;
     }
 
-    private static bool IsSameOrNested(string parent, string candidate, StringComparison comparison) =>
+    internal static bool PathsOverlap(string first, string second, StringComparison comparison) =>
+        IsSameOrNested(first, second, comparison) || IsSameOrNested(second, first, comparison);
+
+    internal static bool IsSameOrNested(string parent, string candidate, StringComparison comparison) =>
         string.Equals(parent, candidate, comparison) ||
         candidate.StartsWith(parent, comparison) &&
         (Path.EndsInDirectorySeparator(parent) ||

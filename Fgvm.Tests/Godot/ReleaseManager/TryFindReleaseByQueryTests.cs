@@ -181,7 +181,7 @@ public class TryFindReleaseByQueryTests
 
         var result = releaseManager.ResolveReleaseQuery([first, second], TestReleases.ToArray());
 
-        Assert.IsType<QueryError.NotFound>(Assert.IsType<Result<Release, QueryError>.Failure>(result).Error);
+        Assert.IsType<QueryError.InvalidQuery>(Assert.IsType<Result<Release, QueryError>.Failure>(result).Error);
     }
 
     [Fact]

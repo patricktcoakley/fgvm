@@ -262,6 +262,60 @@ Suite "exact versions" {
         Assert.NotContains "4.5.2-stable-standard" ($fuzzy.Stdout + $fuzzy.Stderr)
     }
 
+    Test "conflicting runtime terms leave editors and templates installed" {
+        Use-ComparisonFixtures
+        $templatesRoot = Join-Path $Context.RootPath "godot-export-templates"
+        $environment = @{ FGVM_GODOT_EXPORT_TEMPLATES_DIR = $templatesRoot }
+        $standard = Add-FixtureInstallation "4.5-stable" -Default
+        $mono = Add-FixtureInstallation "4.5-stable" "mono"
+        foreach ($installation in @($standard, $mono)) {
+            $install = Run -Environment $environment -Arguments @("template", "install", $installation.Name)
+            Assert.ExitCode 0 $install "install export templates"
+        }
+
+        $editor = Run "r" "4.5" "mono" "standard"
+        $template = Run -Environment $environment -Arguments @("t", "r", "4.5", "mono", "standard")
+
+        Assert.ExitCode 2 $editor "reject conflicting editor removal query"
+        Assert.ExitCode 2 $template "reject conflicting template removal query"
+        Assert.Contains "runtime" $editor.Stderr
+        Assert.Contains "runtime" $template.Stderr
+        $registry = Manifest.From $Context.InstallationsPath
+        Assert.Equal $standard.Key $registry["default"]
+        foreach ($installation in @($standard, $mono)) {
+            Assert.Contains $installation.Key $registry["installations"].Keys
+            Assert.True (Test-Path -LiteralPath $installation.InstallationPath)
+        }
+        Assert.True (Test-Path -LiteralPath (Join-Path $templatesRoot "4.5.stable"))
+        Assert.True (Test-Path -LiteralPath (Join-Path $templatesRoot "4.5.stable.mono"))
+    }
+
+    Test "latest ignores foreign editors and exact removal preserves the foreign target" {
+        Use-ComparisonFixtures
+        $native = Add-FixtureInstallation "4.5-stable"
+        $otherTarget = if ($native.Target -eq "linux.x86_64") { "macos.universal" } else { "linux.x86_64" }
+        $foreignPatch = Join-Path $Context.FgvmRootPath "installations/4.5.1-stable-standard/$otherTarget"
+        $foreignBase = Join-Path (Split-Path -Parent $native.InstallationPath) $otherTarget
+        New-Item -ItemType Directory -Path $foreignPatch, $foreignBase | Out-Null
+
+        $which = Run "which" "latest"
+        $set = Run "set" "latest"
+        $local = Run -Cwd $Context.WorkPath "local" "latest"
+
+        Assert.ExitCode 0 $which "resolve latest installed version on this host"
+        Assert.Equal ([System.IO.Path]::GetFullPath($native.ExecutablePath)) ([System.IO.Path]::GetFullPath($which.Stdout.Trim()))
+        Assert.ExitCode 0 $set "set latest installed version on this host"
+        Assert.Equal $native.Key (Manifest.From $Context.InstallationsPath)["default"]
+        Assert.ExitCode 0 $local "pin latest installed version on this host"
+        Assert.Equal $native.Name (File.Read (Join-Path $Context.WorkPath ".fgvm-version")).Trim()
+
+        $remove = Run "r" "4.5-stable"
+        Assert.ExitCode 0 $remove "remove only the host target"
+        Assert.False (Test-Path -LiteralPath $native.InstallationPath)
+        Assert.True (Test-Path -LiteralPath $foreignBase)
+        Assert.True (Test-Path -LiteralPath $foreignPatch)
+    }
+
     foreach ($case in @(
         @{ Query = @("4.5-stable-mono"); Release = "4.5-stable" },
         @{ Query = @("4.5", "mono"); Release = "4.5.1-stable" },

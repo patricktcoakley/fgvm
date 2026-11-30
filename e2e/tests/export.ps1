@@ -342,6 +342,83 @@ export_path="build/shared/game"
         Assert.Contains "Linux Two" $export.Stderr
     }
 
+    foreach ($manifestPath in @("project.godot", "build/web/index.html", "build/web/index.wasm")) {
+        Test "rejects manifest collision with $manifestPath" {
+            Add-FixtureInstallation "4.6.2-stable" | Out-Null
+            $projectPath = New-ExportProject "export-manifest-collision" @'
+[preset.0]
+name="Web"
+platform="Web"
+export_path="build/web/index.html"
+'@
+            $collision = Join-Path $projectPath $manifestPath
+            if (-not (File.Exists $collision)) {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $collision) -Force | Out-Null
+                Set-Content -LiteralPath $collision -Value "previous output" -NoNewline
+            }
+            $before = File.Read $collision
+
+            $export = Run -Cwd $projectPath -Environment (Get-ExportEnvironment) `
+                -Arguments @("export", "--manifest", $manifestPath, "4.6.2-stable")
+
+            Assert.ExitCode 78 $export "reject manifest collision"
+            Assert.Contains "Manifest path" $export.Stderr
+            Assert.Equal $before (File.Read $collision)
+        }
+    }
+
+    Test "rejects a manifest nested under a generated file before promoting outputs" {
+        Add-FixtureInstallation "4.6.2-stable" | Out-Null
+        $projectPath = New-ExportProject "export-nested-manifest" @'
+[preset.0]
+name="Web"
+platform="Web"
+export_path="build/web/index.html"
+'@
+        $output = Join-Path $projectPath "build" "web"
+        New-Item -ItemType Directory -Path $output | Out-Null
+        $entryPoint = Join-Path $output "index.html"
+        Set-Content -LiteralPath $entryPoint -Value "previous output" -NoNewline
+
+        $export = Run -Cwd $projectPath -Environment (Get-ExportEnvironment) `
+            -Arguments @("export", "--manifest", "build/web/index.wasm/manifest.json", "4.6.2-stable")
+
+        Assert.ExitCode 78 $export "reject manifest beneath generated file"
+        Assert.Contains "Manifest path" $export.Stderr
+        Assert.Equal "previous output" (File.Read $entryPoint)
+        Assert.False (Test-Path -LiteralPath (Join-Path $output "index.wasm"))
+    }
+
+    foreach ($manifestName in @(".fgvm-export.json", "custom-manifest.json")) {
+        Test "invalidates $manifestName after an export to the project root fails" {
+            Add-FixtureInstallation "4.6.2-stable" | Out-Null
+            $presets = @'
+[preset.0]
+name="Web"
+platform="Web"
+export_path="index.html"
+'@
+            $projectPath = New-ExportProject "export-root-output" $presets
+            [string[]] $arguments = if ($manifestName -eq ".fgvm-export.json") {
+                @("export")
+            } else {
+                @("export", "--manifest", $manifestName)
+            }
+            $environment = Get-ExportEnvironment
+            $previous = Run -Cwd $projectPath -Environment $environment -Arguments ($arguments + "4.6.2-stable")
+            Assert.ExitCode 0 $previous "write prior export manifest"
+            $manifestPath = Join-Path $projectPath $manifestName
+            Assert.True (File.Exists $manifestPath)
+            Set-Content -LiteralPath (Join-Path $projectPath "export_presets.cfg") `
+                -Value ($presets.Replace('name="Web"', 'name="--fgvm-mock-fail"')) -NoNewline
+
+            $failed = Run -Cwd $projectPath -Environment $environment -Arguments ($arguments + "4.6.2-stable")
+
+            Assert.ExitCode 1 $failed "export fails after a prior success"
+            Assert.False (File.Exists $manifestPath)
+        }
+    }
+
     Test "a later Godot failure preserves every prior final output and invalidates the manifest" {
         Add-FixtureInstallation "4.6.2-stable" | Out-Null
         $projectPath = New-ExportProject "export-godot-failure" @'

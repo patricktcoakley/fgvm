@@ -477,9 +477,6 @@ public sealed class ReleaseManager(
         };
     }
 
-    private static string[] NormalizeQuery(string[] query) =>
-        Array.ConvertAll(query, static token => token.ToLowerInvariant());
-
     internal static bool AllowsInstalledFallback(string[] query) =>
         ParseQuery(query) is Result<ParsedReleaseQuery, QueryError>.Success(
             { ExactRelease: null, Latest: false, Type: "", RuntimeFilter: "" });
@@ -497,9 +494,14 @@ public sealed class ReleaseManager(
                 $"Invalid release name `{string.Join(' ', query)}`. Use a complete release name such as `4.5-stable` or a full triplet such as `4.5-stable-standard`; use spaces for fuzzy queries."));
         }
 
-        var tokens = NormalizeQuery(query);
+        var tokens = Array.ConvertAll(query, static token => token.ToLowerInvariant());
+        if (ArgumentValidator.GetInvalidArguments(tokens) is { Count: > 0 } invalid)
+        {
+            return new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
+                $"Invalid arguments: {string.Join(", ", invalid)}. Valid arguments are version numbers (e.g. `4`, `4.2`), release types ({string.Join(", ", ReleaseType.Prefixes.Select(prefix => $"`{prefix}`"))}), and runtime environments (`mono`, `standard`)."));
+        }
+
         var latest = false;
-        var hasExtraToken = false;
         string? version = null;
         var type = "";
         var runtime = "";
@@ -509,55 +511,62 @@ public sealed class ReleaseManager(
             var token = tokens[i];
             switch (token)
             {
-                case "latest" when !latest:
+                case "latest":
                     latest = true;
                     break;
-                case "mono" or "standard" when runtime is "":
+                case "mono" or "standard":
+                    if (runtime is not "" && runtime != token)
+                    {
+                        return Conflicting("runtimes", runtime, token);
+                    }
+
                     runtime = token;
                     break;
-                case var _ when type is "" &&
-                                ReleaseType.Prefixes.FirstOrDefault(candidate => token.StartsWith(candidate, StringComparison.Ordinal)) is
+                case var _ when ReleaseType.Prefixes.FirstOrDefault(candidate => token.StartsWith(candidate, StringComparison.Ordinal)) is
                                     { } prefix:
-                    type = token;
-
                     // After a version, a number can complete a prerelease type: `4.8 beta 1` means `4.8 beta1`.
                     if (token == prefix && prefix is not "stable" && version is [var first, ..] && char.IsDigit(first) &&
                         tokens.AsSpan(i + 1) is [var number, ..] && number.All(char.IsAsciiDigit))
                     {
-                        type += number;
+                        token += number;
                         i++;
                     }
 
-                    break;
-                default:
-                    hasExtraToken = true;
-                    if (token != runtime && token != type)
+                    if (type is not "" && type != token)
                     {
-                        version ??= token;
+                        return Conflicting("release types", type, token);
                     }
 
+                    type = token;
+                    break;
+                default:
+                    if (version is not null && version != token)
+                    {
+                        return Conflicting("versions", version, token);
+                    }
+
+                    version = token;
                     break;
             }
         }
 
-        if (latest && hasExtraToken)
+        if (latest)
         {
-            return new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
-                "`latest` accepts one release type and one runtime at most."));
-        }
+            var expectedTokenCount = 1 + (type is "" ? 0 : 1) + (runtime is "" ? 0 : 1);
+            if (tokens.Length != expectedTokenCount)
+            {
+                return new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
+                    "`latest` accepts one release type and one runtime at most."));
+            }
 
-        if (ArgumentValidator.GetInvalidArguments(tokens) is { Count: > 0 } invalid)
-        {
-            return new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
-                $"Invalid arguments: {string.Join(", ", invalid)}. Valid arguments are version numbers (e.g. `4`, `4.2`), release types ({string.Join(", ", ReleaseType.Prefixes.Select(prefix => $"`{prefix}`"))}), and runtime environments (`mono`, `standard`)."));
-        }
-
-        if (latest && type is "")
-        {
-            type = "stable";
+            type = type is "" ? "stable" : type;
         }
 
         return new ParsedReleaseQuery(version ?? "", type, runtime, latest);
+
+        static Result<ParsedReleaseQuery, QueryError> Conflicting(string scope, string first, string second) =>
+            new Result<ParsedReleaseQuery, QueryError>.Failure(new QueryError.InvalidQuery(
+                $"Conflicting {scope} in query: `{first}` and `{second}`. Specify one."));
     }
 
     private static bool MatchesReleaseQuery(Release release, ParsedReleaseQuery query)
