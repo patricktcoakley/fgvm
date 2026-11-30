@@ -185,7 +185,7 @@ internal sealed class ExportRunner(
                 "--headless",
                 "--path",
                 projectRoot,
-                target.ExportKind is GodotExportKind.Pack ? "--export-pack" : "--export-release",
+                $"--export-{target.Mode}",
                 target.Preset,
                 destination
             ],
@@ -324,7 +324,7 @@ internal sealed class ExportRunner(
                 .. targets.Select(target => new ExportTargetView(
                     target.Preset,
                     target.Platform,
-                    target.ExportKind is GodotExportKind.Pack ? "pack" : "release",
+                    target.Mode,
                     target.Kind == ExportArtifactKind.File ? "file" : "directory",
                     Relative(projectRoot, target.ArtifactPath)))
             ]);

@@ -29,17 +29,20 @@ internal sealed class ExportCommand(
     private const string DefaultManifestPath = ".fgvm-export.json";
 
     /// <summary>
-    ///     Export every configured preset in this project.
+    ///     Export one preset or every configured preset in this project.
     /// </summary>
     /// <param name="output">
     ///     -o, Write every target beneath this root, ignoring each preset's configured export path.
     /// </param>
     /// <param name="archive">-a, Use Godot's native ZIP pack export instead of a playable release export.</param>
-    /// <param name="json">-j, Emit the export result as JSON.</param>
+    /// <param name="json">-j, Also write the export manifest to stdout.</param>
     /// <param name="manifest">Write the export manifest to this path instead of .fgvm-export.json.</param>
+    /// <param name="preset">Export the preset with this exact name.</param>
+    /// <param name="debug">Export a playable build with Godot's debug templates.</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <param name="query">Version query arguments</param>
     /// <exception cref="ConfigurationException">Thrown when the project or export plan is invalid.</exception>
+    /// <exception cref="ArgumentException">Thrown when export options conflict or the requested preset is missing.</exception>
     /// <exception cref="ProcessExitCodeException">Thrown when preparation or an export process fails.</exception>
     /// <exception cref="OperationCanceledException">Thrown when the operation is cancelled.</exception>
     [Command("export")]
@@ -47,6 +50,8 @@ internal sealed class ExportCommand(
         bool archive = false,
         bool json = false,
         string? manifest = null,
+        string? preset = null,
+        bool debug = false,
         CancellationToken cancellationToken = default,
         [Argument] params string[] query
     )
@@ -55,8 +60,15 @@ internal sealed class ExportCommand(
 
         try
         {
+            var exportKind = (archive, debug) switch
+            {
+                (true, true) => throw new ArgumentException("Use either --archive or --debug."),
+                (true, false) => GodotExportKind.Pack,
+                (false, true) => GodotExportKind.Debug,
+                _ => GodotExportKind.Release
+            };
             RequireProject(projectRoot);
-            var targets = PlanTargets(projectRoot, output, archive ? GodotExportKind.Pack : GodotExportKind.Release);
+            var targets = PlanTargets(projectRoot, output, exportKind, preset);
             var manifestPath = ExportManifestPath.Resolve(projectRoot, manifest ?? DefaultManifestPath, targets,
                 hostSystem.SystemInfo.CurrentOS);
             // Only delete recognized fgvm manifests from shared output directories before export.
@@ -125,9 +137,19 @@ internal sealed class ExportCommand(
         }
     }
 
-    private IReadOnlyList<PlannedExportTarget> PlanTargets(string projectRoot, string? output, GodotExportKind exportKind)
+    private IReadOnlyList<PlannedExportTarget> PlanTargets(string projectRoot, string? output, GodotExportKind exportKind,
+        string? presetName)
     {
         var presets = ReadExportPresets();
+        if (presetName is not null)
+        {
+            presets = presets.Where(preset => string.Equals(preset.Name, presetName, StringComparison.Ordinal)).ToArray();
+            if (presets.Count == 0)
+            {
+                throw new ArgumentException($"Export preset '{presetName}' was not found in {ExportPresetCatalog.FileName}.");
+            }
+        }
+
         var outputRoot = output is null ? null : Path.GetFullPath(Path.Combine(projectRoot, output));
 
         return ExportPlanner.Plan(presets, projectRoot, hostSystem.SystemInfo.CurrentOS, outputRoot, exportKind) switch
