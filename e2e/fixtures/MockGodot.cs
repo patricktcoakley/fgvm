@@ -131,7 +131,7 @@ if (args.Contains("--help", StringComparer.OrdinalIgnoreCase) || args.Contains("
 
 var exportIndex = Array.FindIndex(
     args,
-    argument => argument is "--export-release" or "--export-pack");
+    argument => argument is "--export-release" or "--export-debug" or "--export-pack");
 if (exportIndex >= 0)
 {
     if (exportIndex + 2 >= args.Length)

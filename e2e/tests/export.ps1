@@ -129,6 +129,89 @@ export_path="build/windows/game.exe"
             "The preset name must not be split into separate arguments."
     }
 
+    Test "exports only the requested preset" {
+        $seeded = Add-FixtureInstallation "4.6.2-stable"
+        $projectPath = New-ExportProject "export-one-preset" @'
+[preset.0]
+name="Linux"
+platform="Linux"
+export_path="build/linux/game"
+
+[preset.1]
+name="Windows Demo"
+platform="Windows Desktop"
+export_path="build/windows/game.exe"
+'@
+
+        $export = Run -Cwd $projectPath -Environment (Get-ExportEnvironment) `
+            -Arguments @("export", "--preset", "Windows Demo", "--json", "4.6")
+
+        Assert.ExitCode 0 $export "fgvm export --preset"
+        $manifest = Json $export.Stdout
+        Assert.Equal @("Windows Demo") @($manifest.targets.preset)
+        Assert.Equal "release" $manifest.targets[0].mode
+        Assert.True (File.Exists (Join-Path $projectPath "build" "windows" "game.exe"))
+        Assert.False (Test-Path -LiteralPath (Join-Path $projectPath "build" "linux"))
+        Assert.Contains "Windows Demo" (Json (File.Read $seeded.MockInvocationPath)).Arguments
+    }
+
+    Test "uses Godot debug export and replaces its manifest on a release export" {
+        $seeded = Add-FixtureInstallation "4.6.2-stable"
+        $projectPath = New-ExportProject "export-debug" @'
+[preset.0]
+name="Web"
+platform="Web"
+export_path="build/web/index.html"
+'@
+
+        $environment = Get-ExportEnvironment
+        $manifestPath = "build/web/export.json"
+        $arguments = @("export", "--preset", "Web", "--manifest", $manifestPath, "--json")
+        $export = Run -Cwd $projectPath -Environment $environment -Arguments ($arguments + @("--debug", "4.6"))
+
+        Assert.ExitCode 0 $export "fgvm export --debug"
+        $manifest = Json $export.Stdout
+        Assert.Equal "debug" $manifest.targets[0].mode
+        Assert.Equal "build/web" $manifest.targets[0].path
+        Assert.True (File.Exists (Join-Path $projectPath "build" "web" "index.html"))
+        $invocation = Json (File.Read $seeded.MockInvocationPath)
+        Assert.Contains "--export-debug" $invocation.Arguments
+        Assert.NotContains "--export-release" $invocation.Arguments
+
+        $release = Run -Cwd $projectPath -Environment $environment -Arguments ($arguments + "4.6")
+
+        Assert.ExitCode 0 $release "fgvm export without --debug"
+        $written = File.Read (Join-Path $projectPath $manifestPath)
+        $releaseManifest = Json $written
+        Assert.Equal "release" $releaseManifest.targets[0].mode
+        Assert.NotEqual $manifest.runId $releaseManifest.runId
+        Assert.Equal $release.Stdout.Trim() $written.Trim()
+    }
+
+    Test "rejects an unknown preset or conflicting modes before changing project files" {
+        $seeded = Add-FixtureInstallation "4.6.2-stable"
+        $projectPath = New-ExportProject "export-invalid-options" @'
+[preset.0]
+name="Web"
+platform="Web"
+export_path="build/web/index.html"
+'@
+        $manifest = Join-Path $projectPath ".fgvm-export.json"
+        Set-Content -LiteralPath $manifest -Value "previous manifest" -NoNewline
+
+        $environment = Get-ExportEnvironment
+        $unknown = Run -Cwd $projectPath -Environment $environment -Arguments @("export", "--preset", "web", "4.6")
+        $conflict = Run -Cwd $projectPath -Environment $environment -Arguments @("export", "--debug", "--archive", "4.6")
+
+        Assert.ExitCode 2 $unknown "reject a preset name with different casing"
+        Assert.Contains "was not found" $unknown.Stderr
+        Assert.ExitCode 2 $conflict "reject --debug with --archive"
+        Assert.Contains "Use either" $conflict.Stderr
+        Assert.Equal "previous manifest" (File.Read $manifest)
+        Assert.False (File.Exists $seeded.MockInvocationPath)
+        Assert.False (Test-Path -LiteralPath (Join-Path $projectPath "build"))
+    }
+
     Test "writes a manifest describing each target" {
         Add-FixtureInstallation "4.6.2-stable" | Out-Null
         $projectPath = New-ExportProject "export-manifest" @'

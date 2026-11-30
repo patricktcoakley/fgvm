@@ -13,7 +13,8 @@ internal enum ExportArtifactKind
 internal enum GodotExportKind
 {
     Release,
-    Pack
+    Pack,
+    Debug
 }
 
 internal enum ExportDestinationKind
@@ -35,6 +36,14 @@ internal sealed record PlannedExportTarget(
 )
 {
     internal string ClaimedPath => OwnsArtifactPath ? ArtifactPath : Destination;
+
+    internal string Mode => ExportKind switch
+    {
+        GodotExportKind.Release => "release",
+        GodotExportKind.Pack => "pack",
+        GodotExportKind.Debug => "debug",
+        _ => throw new InvalidOperationException("Unexpected Godot export kind.")
+    };
 }
 
 internal abstract record ExportPlanError
@@ -204,7 +213,7 @@ internal static class ExportPlanner
             artifactPath,
             kind,
             ExportPlatform.ExpectedDestinationKind(platform, destination),
-            GodotExportKind.Release,
+            exportKind,
             isolated || shape is not ExportPlatformShape.ContainingDirectory);
     }
 
