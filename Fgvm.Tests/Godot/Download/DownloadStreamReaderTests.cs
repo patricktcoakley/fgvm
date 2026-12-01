@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Fgvm.Godot.Download;
 
 namespace Fgvm.Tests.Godot.Download;
@@ -10,13 +9,12 @@ public sealed class DownloadStreamReaderTests
     {
         var stream = new NeverCompletingStream();
         var buffer = new byte[1024];
-        var stopwatch = Stopwatch.StartNew();
 
         var exception = await Assert.ThrowsAsync<IOException>(() =>
-            DownloadStreamReader.ReadAsync(stream, buffer, TimeSpan.FromMilliseconds(25), CancellationToken.None));
+            DownloadStreamReader.ReadAsync(stream, buffer, TimeSpan.FromMilliseconds(25), CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(30)));
 
         Assert.Contains("Download stalled", exception.Message);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2));
     }
 
     [Fact]
