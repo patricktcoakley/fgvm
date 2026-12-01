@@ -190,11 +190,13 @@ function Run {
 .SYNOPSIS
     Invoke the Godot PATH shim through the test environment.
 .DESCRIPTION
-    Runs the godot shim (via the system PATH with FGVM_HOME/bin prepended)
-    so that shim resolution and argument forwarding can be tested end-to-end.
+    Runs the godot shim with FGVM_HOME/bin, PATH entries supplied by the test,
+    and system directories.
     Prefer this over direct InvokeProcess calls inside tests.
 .PARAMETER Arguments
     Arguments forwarded through the shim to the mock Godot binary.
+.PARAMETER Cwd
+    Working directory override (defaults to the repo root).
 .PARAMETER Environment
     Additional environment variable overrides.
 #>
@@ -203,6 +205,8 @@ function Invoke-GodotShim {
         [Parameter(ValueFromRemainingArguments = $true, Position = 0)]
         [string[]] $Arguments,
 
+        [string] $Cwd = "",
+
         [hashtable] $Environment = @{}
     )
 
@@ -210,14 +214,20 @@ function Invoke-GodotShim {
         throw "Invoke-GodotShim can only be used inside Test."
     }
 
-    $processEnvironment = Get-E2EProcessEnvironment $Environment
-    $currentPath = [System.Environment]::GetEnvironmentVariable("PATH")
-    $processEnvironment["PATH"] = if ([string]::IsNullOrWhiteSpace($currentPath)) {
-        $script:CurrentContext.BinPath
+    $workingDirectory = if ([string]::IsNullOrWhiteSpace($Cwd)) {
+        $script:Config.RepoRoot
     }
     else {
-        "$($script:CurrentContext.BinPath)$([System.IO.Path]::PathSeparator)$currentPath"
+        $Cwd
     }
+    $processEnvironment = Get-E2EProcessEnvironment $Environment
+    $systemPath = if ($IsWindows) {
+        Join-Path $env:SystemRoot "System32"
+    }
+    else {
+        "/usr/bin:/bin"
+    }
+    $processEnvironment["PATH"] = (@($script:CurrentContext.BinPath, $processEnvironment["PATH"], $systemPath) -ne $null) -join [System.IO.Path]::PathSeparator
 
     if ([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows)) {
         $launcher = [System.Environment]::GetEnvironmentVariable("ComSpec")
@@ -236,7 +246,7 @@ function Invoke-GodotShim {
         -FilePath $launcher `
         -Arguments $launcherArguments `
         -Environment $processEnvironment `
-        -WorkingDirectory $script:Config.RepoRoot `
+        -WorkingDirectory $workingDirectory `
         -TimeoutSeconds $script:Config.TimeoutSeconds
 }
 

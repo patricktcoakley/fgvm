@@ -114,10 +114,19 @@ public static class CliApplication
         // command that follows
         serviceProvider.GetRequiredService<IRemovalService>().Sweep();
 
-        if (serviceProvider.GetRequiredService<IHostSystem>().CreateDirectory(pathService.BinPath) is
-            Result<Unit, FileOperationError>.Failure(var binError))
+        var hostSystem = serviceProvider.GetRequiredService<IHostSystem>();
+        if (hostSystem.CreateDirectory(pathService.BinPath) is Result<Unit, FileOperationError>.Failure(var binError))
         {
             throw new InvalidOperationException($"Unable to create fgvm bin directory: {binError}");
+        }
+
+        if (HostSystem.HasLegacyShim(hostSystem, pathService.ShimPath))
+        {
+            var executablePath = Path.GetFullPath(System.Environment.ProcessPath ?? System.Environment.GetCommandLineArgs().First());
+            if (hostSystem.EnsureShim(executablePath) is Result<Unit, ShimError>.Failure(var error))
+            {
+                serviceProvider.GetRequiredService<ILogger<HostSystem>>().LogWarning("Failed to update shim: {Error}", error);
+            }
         }
 
         ConsoleApp.ServiceProvider = serviceProvider;
