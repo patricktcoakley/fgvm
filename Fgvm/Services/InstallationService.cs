@@ -110,8 +110,18 @@ public class InstallationService(
             // Check if already installed
             switch (installationRegistry.FindByReleaseName(installPathBase))
             {
-                case Result<Installation, InstallationRegistryError>.Success:
+                case Result<Installation, InstallationRegistryError>.Success(var installation):
                     logger.LogInformation("Version {InstallPathBase} is already installed", installPathBase);
+                    if (setAsDefault)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (SetDefaultInstallation(godotRelease, installation.Key, installation.RelativePath, progress) is
+                            Result<SymlinkError?, InstallationError>.Failure(var defaultError))
+                        {
+                            return new Result<InstallationOutcome, InstallationError>.Failure(defaultError);
+                        }
+                    }
+
                     return new Result<InstallationOutcome, InstallationError>.Success(
                         new InstallationOutcome.AlreadyInstalled(godotRelease.ReleaseNameWithRuntime));
                 case Result<Installation, InstallationRegistryError>.Failure(InstallationRegistryError.NotFound):
@@ -229,32 +239,14 @@ public class InstallationService(
             SymlinkError? symlinkWarning = null;
             if (setAsDefault)
             {
-                progress.Report(
-                    new OperationProgress<InstallationStage>(InstallationStage.SettingDefault, "Setting as default version..."));
                 var installationKey = InstallationRegistry.CreateKey(godotRelease.ReleaseNameWithRuntime, godotRelease.PlatformString);
-                if (installationRegistry.SetDefault(installationKey) is Result<Unit, InstallationRegistryError>.Failure(var defaultError))
+                switch (SetDefaultInstallation(godotRelease, installationKey, relativeInstallPath, progress))
                 {
-                    logger.LogError("Failed to set default installation {InstallationKey}: {Error}", installationKey, defaultError);
-                    return new Result<InstallationOutcome, InstallationError>.Failure(
-                        new InstallationError.Failed($"Unable to set default installation for {godotRelease.ReleaseNameWithRuntime}."));
-                }
-
-                var fgvmExecutablePath =
-                    Path.GetFullPath(System.Environment.ProcessPath ?? System.Environment.GetCommandLineArgs().First());
-                if (hostSystem.EnsureShim(fgvmExecutablePath) is Result<Unit, ShimError>.Failure(var shimError))
-                {
-                    logger.LogWarning("Failed to update shim: {Error}", shimError);
-                }
-
-                var symlinkTargetPath = Path.Combine(extractPath, godotRelease.ExecName);
-                switch (hostSystem.CreateOrOverwriteShortcut(symlinkTargetPath))
-                {
-                    case Result<Unit, SymlinkError>.Success:
+                    case Result<SymlinkError?, InstallationError>.Success(var warning):
+                        symlinkWarning = warning;
                         break;
-                    case Result<Unit, SymlinkError>.Failure(var symlinkError):
-                        logger.LogWarning("Failed to refresh Godot symlink: {Error}", symlinkError);
-                        symlinkWarning = symlinkError;
-                        break;
+                    case Result<SymlinkError?, InstallationError>.Failure(var defaultError):
+                        return new Result<InstallationOutcome, InstallationError>.Failure(defaultError);
                     default:
                         throw new InvalidOperationException("Unexpected Result type");
                 }
@@ -295,6 +287,36 @@ public class InstallationService(
             CleanupTempDirectory(stagingPath);
             CleanupTempDirectory(tempRoot);
         }
+    }
+
+    private Result<SymlinkError?, InstallationError> SetDefaultInstallation(Release release,
+        string installationKey,
+        string relativeInstallPath,
+        IProgress<OperationProgress<InstallationStage>> progress
+    )
+    {
+        progress.Report(new OperationProgress<InstallationStage>(InstallationStage.SettingDefault, "Setting as default version..."));
+        if (installationRegistry.SetDefault(installationKey) is Result<Unit, InstallationRegistryError>.Failure(var defaultError))
+        {
+            logger.LogError("Failed to set default installation {InstallationKey}: {Error}", installationKey, defaultError);
+            return new Result<SymlinkError?, InstallationError>.Failure(
+                new InstallationError.Failed($"Unable to set default installation for {release.ReleaseNameWithRuntime}."));
+        }
+
+        var fgvmExecutablePath = Path.GetFullPath(System.Environment.ProcessPath ?? System.Environment.GetCommandLineArgs().First());
+        if (hostSystem.EnsureShim(fgvmExecutablePath) is Result<Unit, ShimError>.Failure(var shimError))
+        {
+            logger.LogWarning("Failed to update shim: {Error}", shimError);
+        }
+
+        var symlinkTargetPath = Path.Combine(pathService.RootPath, relativeInstallPath, release.ExecName);
+        if (hostSystem.CreateOrOverwriteShortcut(symlinkTargetPath) is Result<Unit, SymlinkError>.Failure(var symlinkError))
+        {
+            logger.LogWarning("Failed to refresh Godot symlink: {Error}", symlinkError);
+            return new Result<SymlinkError?, InstallationError>.Success(symlinkError);
+        }
+
+        return new Result<SymlinkError?, InstallationError>.Success(null);
     }
 
     /// <inheritdoc />

@@ -29,17 +29,15 @@ internal static class ExportCommitter
         ILogger logger
     )
     {
-        if (Preflight(hostSystem, artifacts) is { } preflightError)
+        var states = artifacts.Select(artifact =>
+            new CommitState(artifact, StagedDirectoryNames.CreateBackupPath(artifact.DestinationPath))).ToArray();
+        if (Preflight(hostSystem, states) is { } preflightError)
         {
             return Failed(preflightError);
         }
 
-        var states = new List<CommitState>(artifacts.Count);
-        foreach (var artifact in artifacts)
+        foreach (var state in states)
         {
-            var state = new CommitState(artifact, StagedDirectoryNames.CreateBackupPath(artifact.DestinationPath));
-            states.Add(state);
-
             if (Backup(hostSystem, directoryRemoval, state) is { } backupError)
             {
                 return Failed(backupError, RollBack(hostSystem, directoryRemoval, states, logger));
@@ -57,11 +55,16 @@ internal static class ExportCommitter
     }
 
     private static ExportCommitError? Preflight(IHostSystem hostSystem,
-        IReadOnlyList<StagedExportArtifact> artifacts
+        IReadOnlyList<CommitState> states
     )
     {
-        foreach (var artifact in artifacts)
+        var comparer = hostSystem.SystemInfo.CurrentOS is OS.Windows or OS.MacOS
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+        var destinations = new HashSet<string>(comparer);
+        foreach (var state in states)
         {
+            var artifact = state.Artifact;
             var wrongKind = artifact.Kind switch
             {
                 ExportArtifactKind.Directory => hostSystem.FileExists(artifact.DestinationPath),
@@ -80,10 +83,42 @@ internal static class ExportCommitter
                     artifact.DestinationPath,
                     "The existing destination has a different filesystem kind.");
             }
+
+            if (artifact.IsMerged &&
+                CollectFiles(hostSystem, artifact.StagedPath, string.Empty, state.MergedFiles) is { } collectError)
+            {
+                return collectError;
+            }
+
+            IEnumerable<string> paths = artifact.IsMerged
+                ? state.MergedFiles.Select(file => Path.Combine(artifact.DestinationPath, file))
+                : [Path.TrimEndingDirectorySeparator(artifact.DestinationPath)];
+            foreach (var path in paths)
+            {
+                if (!destinations.Add(path))
+                {
+                    return OutputCollision(path);
+                }
+            }
+        }
+
+        var claimed = destinations.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (var destination in destinations)
+        {
+            for (var parent = Path.GetDirectoryName(destination.AsSpan()); !parent.IsEmpty; parent = Path.GetDirectoryName(parent))
+            {
+                if (claimed.Contains(parent))
+                {
+                    return OutputCollision(parent.ToString());
+                }
+            }
         }
 
         return null;
     }
+
+    private static ExportCommitError OutputCollision(string path) =>
+        new(path, $"Export outputs overlap at '{path}'. Give each preset a distinct export path.");
 
     internal static ExportCommitError? CheckManifestPath(IHostSystem hostSystem,
         IEnumerable<StagedExportArtifact> artifacts,
@@ -182,16 +217,9 @@ internal static class ExportCommitter
 
     private static ExportCommitError? MergeFiles(IHostSystem hostSystem, CommitState state)
     {
-        var staged = new List<string>();
-        if (CollectFiles(hostSystem, state.Artifact.StagedPath, string.Empty, staged) is { } collectError)
-        {
-            return collectError;
-        }
-
-        staged.Sort(StringComparer.Ordinal);
-
+        state.MergedFiles.Sort(StringComparer.Ordinal);
         var written = 0;
-        foreach (var relative in staged)
+        foreach (var relative in state.MergedFiles)
         {
             if (EnsureDirectoryChain(hostSystem, state, Path.GetDirectoryName(relative) ?? string.Empty) is { } directoryError)
             {
@@ -434,6 +462,7 @@ internal static class ExportCommitter
     {
         internal StagedExportArtifact Artifact { get; } = artifact;
         internal string BackupPath { get; } = backupPath;
+        internal List<string> MergedFiles { get; } = [];
         internal bool HasBackup { get; set; }
         internal bool Promoted { get; set; }
     }

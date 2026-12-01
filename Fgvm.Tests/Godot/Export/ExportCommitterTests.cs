@@ -153,6 +153,22 @@ public sealed class ExportCommitterTests : IDisposable
     }
 
     [Fact]
+    public void Commit_WhenOneTargetWritesUnderAnotherTargetsFile_PreservesExistingOutputs()
+    {
+        var first = Artifact("shared", "new game", "previous game", ownsDestination: false);
+        var secondStaged = Path.Combine(_root, "staged-nested");
+        var nested = Directory.CreateDirectory(Path.Combine(secondStaged, "game.txt"));
+        File.WriteAllText(Path.Combine(nested.FullName, "data.pck"), "nested output");
+        var second = new StagedExportArtifact(secondStaged, first.DestinationPath, ExportArtifactKind.Directory, false);
+
+        var result = Commit(_hostSystem, [first, second]);
+
+        var failure = Assert.IsType<Result<Unit, ExportCommitError>.Failure>(result);
+        Assert.Equal(Path.Combine(first.DestinationPath, "game.txt"), failure.Error.Path);
+        Assert.Equal("previous game", Read(first.DestinationPath));
+    }
+
+    [Fact]
     public void Commit_WhenAnOwnedDestinationCannotBeRemoved_PreservesTheBackupOutsideTheSweep()
     {
         var first = Artifact("first", "new-first", "old-first");
@@ -243,6 +259,7 @@ public sealed class ExportCommitterTests : IDisposable
     )
     {
         var hostSystem = new Mock<IHostSystem>();
+        hostSystem.SetupGet(system => system.SystemInfo).Returns(_hostSystem.SystemInfo);
         hostSystem.Setup(system => system.FileExists(It.IsAny<string>()))
             .Returns((string path) => _hostSystem.FileExists(path));
         hostSystem.Setup(system => system.DirectoryExists(It.IsAny<string>()))

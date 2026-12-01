@@ -478,9 +478,13 @@ public sealed class ExportCommandTests
             .Returns(new Result<Unit, FileOperationError>.Success(Unit.Value));
         _hostSystem.Setup(system => system.EnumerateEntries(It.IsAny<string>()))
             .Returns((string path) => new Result<IReadOnlyList<HostDirectoryEntry>, FileOperationError>.Success(
-                path.Contains(".fgvm-export-staging-", StringComparison.Ordinal)
-                    ? [new HostDirectoryEntry(Path.Combine(path, "game"), "game", FileAttributes.Normal, DateTimeOffset.UtcNow)]
-                    : []));
+                [
+                    .. _invocations
+                        .Select(arguments => arguments[^1])
+                        .Where(destination => string.Equals(Path.GetDirectoryName(destination), path, StringComparison.Ordinal))
+                        .Select(destination => new HostDirectoryEntry(destination, Path.GetFileName(destination),
+                            FileAttributes.Normal, DateTimeOffset.UtcNow))
+                ]));
     }
 
     private void SetupGodotExit(int exitCode) =>

@@ -138,17 +138,15 @@ public sealed class InstallationOrchestrator(
         var installationResult = await progress.RunAsync(
             async () =>
             {
-                if (IsInstalled(release.ReleaseNameWithRuntime))
+                if (!setAsDefault && IsInstalled(release.ReleaseNameWithRuntime))
                 {
                     return new Result<InstallationOutcome, InstallationError>.Success(
                         new InstallationOutcome.AlreadyInstalled(release.ReleaseNameWithRuntime));
                 }
 
-                var installedVersions = ListInstallations();
-                var autoSetAsDefault = setAsDefault || installedVersions.Count == 0;
-                wasAutoSetAsDefault = !setAsDefault && installedVersions.Count == 0;
+                wasAutoSetAsDefault = !setAsDefault && ListInstallations().Count == 0;
                 return await installationService.InstallReleaseAsync(
-                    release, progress, autoSetAsDefault, verbose, cancellationToken);
+                    release, progress, setAsDefault || wasAutoSetAsDefault, verbose, cancellationToken);
             },
             result => result is Result<InstallationOutcome, InstallationError>.Success);
 
@@ -226,6 +224,11 @@ public sealed class InstallationOrchestrator(
 
             case Result<InstallationOutcome, InstallationError>.Success(InstallationOutcome.AlreadyInstalled(var release)):
                 console.MarkupLine(Messages.AlreadyInstalled(release));
+                if (setAsDefault)
+                {
+                    console.MarkupLine(Messages.SuccessfullySetVersion(release));
+                }
+
                 break;
         }
     }
