@@ -39,6 +39,20 @@ Suite "workflow" {
         Assert.NotEqual ([System.IO.Path]::GetFullPath($older.ExecutablePath)) ([System.IO.Path]::GetFullPath($which.Stdout.Trim()))
     }
 
+    Test "install --default sets an already installed release as the default" {
+        Add-FixtureInstallation "4.5-stable" -Default | Out-Null
+        $selected = Add-FixtureInstallation "4.6.2-stable"
+
+        $install = Run "install" "--default" $selected.Name
+
+        Assert.ExitCode 0 $install "set an already installed release as the default"
+        Assert.Contains "already installed" $install.Stdout
+        Assert.Equal $selected.Key (Manifest.From $Context.InstallationsPath)["default"]
+        $which = Run "which"
+        Assert.ExitCode 0 $which "resolve the new default"
+        Assert.Equal ([System.IO.Path]::GetFullPath($selected.ExecutablePath)) ([System.IO.Path]::GetFullPath($which.Stdout.Trim()))
+    }
+
     Test "invalid triplets do not install available prereleases" {
         $install = Run "install" "4.7-dev-mono"
         $list = Run "list" "--json"

@@ -155,6 +155,28 @@ export_path="build/windows/game.exe"
         Assert.Contains "Windows Demo" (Json (File.Read $seeded.MockInvocationPath)).Arguments
     }
 
+    Test "exports a Unicode preset to an absolute path outside the project" {
+        Add-FixtureInstallation "4.6.2-stable" | Out-Null
+        $output = Join-Path $Context.WorkPath "résumé output"
+        $destination = (Join-Path $output "index.html").Replace('\', '/')
+        $projectPath = New-ExportProject "export-absolute" @"
+[preset.0]
+name="Web Démo"
+platform="Web"
+export_path="$destination"
+"@
+
+        $export = Run -Cwd $projectPath -Environment (Get-ExportEnvironment) `
+            -Arguments @("export", "--preset", "Web Démo", "4.6")
+
+        Assert.ExitCode 0 $export "export a Unicode preset to an absolute path"
+        $target = (Json (File.Read (Join-Path $projectPath ".fgvm-export.json"))).targets[0]
+        Assert.Equal "Web Démo" $target.preset
+        Assert.Equal ([System.IO.Path]::GetFullPath($output)) ([System.IO.Path]::GetFullPath($target.path))
+        Assert.Equal "Web Démo" (File.Read (Join-Path $output "index.html"))
+        Assert.Equal "wasm" (File.Read (Join-Path $output "index.wasm"))
+    }
+
     Test "uses Godot debug export and replaces its manifest on a release export" {
         $seeded = Add-FixtureInstallation "4.6.2-stable"
         $projectPath = New-ExportProject "export-debug" @'
@@ -425,6 +447,36 @@ export_path="build/shared/game"
         Assert.Contains "Linux Two" $export.Stderr
     }
 
+    Test "fails before promotion when a generated file collides with another preset" {
+        Add-FixtureInstallation "4.6.2-stable" | Out-Null
+        $projectPath = New-ExportProject "export-generated-collision" @'
+[preset.0]
+name="Linux"
+platform="Linux"
+export_path="build/shared/index.wasm"
+
+[preset.1]
+name="Web"
+platform="Web"
+export_path="build/shared/index.html"
+'@
+        $output = Join-Path $projectPath "build" "shared"
+        New-Item -ItemType Directory -Path $output | Out-Null
+        $wasm = Join-Path $output "index.wasm"
+        $html = Join-Path $output "index.html"
+        Set-Content -LiteralPath $wasm -Value "previous binary" -NoNewline
+        Set-Content -LiteralPath $html -Value "previous page" -NoNewline
+
+        $export = Run -Cwd $projectPath -Environment (Get-ExportEnvironment) -Arguments @("export", "--json", "4.6.2-stable")
+
+        Assert.NotEqual 0 $export.ExitCode "two presets need distinct output files"
+        Assert.Contains "Export outputs overlap" $export.Stderr
+        Assert.Contains "index.wasm" $export.Stderr
+        Assert.Equal "previous binary" (File.Read $wasm)
+        Assert.Equal "previous page" (File.Read $html)
+        Assert.False (File.Exists (Join-Path $projectPath ".fgvm-export.json"))
+    }
+
     foreach ($manifestPath in @("project.godot", "build/web/index.html", "build/web/index.wasm")) {
         Test "rejects manifest collision with $manifestPath" {
             Add-FixtureInstallation "4.6.2-stable" | Out-Null
@@ -541,6 +593,11 @@ name="Windows"
 platform="Windows Desktop"
 runnable=true
 export_path="build/game.exe"
+
+[preset.1]
+name="Web"
+platform="Web"
+export_path="build/index.html"
 '@
 
         $buildPath = Join-Path $projectPath "build"
@@ -553,6 +610,8 @@ export_path="build/game.exe"
         Assert.ExitCode 0 $export "fgvm export into a shared directory"
         Assert.True (Test-Path -LiteralPath (Join-Path $buildPath "game.exe") -PathType Leaf) `
             "The export output should be produced."
+        Assert.Equal "Web" (File.Read (Join-Path $buildPath "index.html"))
+        Assert.Equal "wasm" (File.Read (Join-Path $buildPath "index.wasm"))
         Assert.Equal "secret" (File.Read (Join-Path $buildPath "signing.config")) `
             "An unrelated file in the export directory must survive."
         Assert.Equal "installer script" (File.Read (Join-Path $buildPath "installer" "setup.iss")) `

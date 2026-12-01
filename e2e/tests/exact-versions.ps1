@@ -365,6 +365,52 @@ Suite "exact versions" {
         Assert.Equal 2 @((Json $list.Stdout).name).Count
     }
 
+    Test "removing and reinstalling a searched Mono release preserves the project pin and default" {
+        Use-ComparisonFixtures
+        $standard = Add-FixtureInstallation "4.5.1-stable" -Default
+        $project = Join-Path $Context.WorkPath "pinned project"
+        New-Item -ItemType Directory -Path $project | Out-Null
+        $versionPath = Join-Path $project ".fgvm-version"
+
+        $search = Run "s" "--json" "MONO" "4.5" "STABLE"
+        Assert.ExitCode 0 $search "find the latest 4.5 Mono patch"
+        $name = @((Json $search.Stdout).name)[0]
+        Assert.Equal "4.5.1-stable-mono" $name
+
+        $install = Run "i" $name
+        Assert.ExitCode 0 $install "install the displayed name"
+        $local = Run -Cwd $project "local" "mono" "LATEST"
+        Assert.ExitCode 0 $local "pin the installed Mono release"
+        Assert.Equal $name (File.Read $versionPath).Trim()
+
+        $setMono = Run "set" $name
+        Assert.ExitCode 0 $setMono "set Mono as default"
+        Assert.Equal $name ((Manifest.From $Context.InstallationsPath)["default"] -split "@")[0]
+        $setStandard = Run "set" $standard.Name
+        Assert.ExitCode 0 $setStandard "restore the Standard default"
+        $which = Run -Cwd $project "which"
+        Assert.ExitCode 0 $which "resolve the project pin over the global default"
+        $monoExecutable = [System.IO.Path]::GetFullPath($which.Stdout.Trim())
+        Assert.Contains $name $monoExecutable
+        Assert.True (File.Exists $monoExecutable)
+
+        $remove = Run "r" $name
+        Assert.ExitCode 0 $remove "remove the pinned Mono release"
+        Assert.False (File.Exists $monoExecutable)
+        Assert.Equal $name (File.Read $versionPath).Trim()
+        $missing = Run -Cwd $project "which"
+        Assert.ExitCode 1 $missing "a missing pin must not resolve to the global default"
+        Assert.Equal $standard.Key (Manifest.From $Context.InstallationsPath)["default"]
+
+        $reinstall = Run "i" $name
+        Assert.ExitCode 0 $reinstall "reinstall the pinned release"
+        $restored = Run -Cwd $project "which"
+        Assert.ExitCode 0 $restored "resolve the restored pin"
+        Assert.Equal $monoExecutable ([System.IO.Path]::GetFullPath($restored.Stdout.Trim()))
+        Assert.True (File.Exists $monoExecutable)
+        Assert.Equal $standard.Key (Manifest.From $Context.InstallationsPath)["default"]
+    }
+
     Test "a searched release name installs and removes the same release" {
         Use-ComparisonFixtures
         $patch = Add-FixtureInstallation "4.5.1-stable" -Default
