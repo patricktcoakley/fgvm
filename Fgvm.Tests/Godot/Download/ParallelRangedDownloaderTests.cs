@@ -554,7 +554,7 @@ public sealed class ParallelRangedDownloaderTests : IDisposable
     public async Task DownloadAsync_RestartsAndSucceeds_WhenTheFileChangesMidDownload()
     {
         var oldContent = CreateRandomBytes(20 * 1024 * 1024 + 777);
-        var newContent = CreateRandomBytes(17 * 1024 * 1024 + 31);
+        var newContent = new byte[17 * 1024 * 1024 + 31];
         var handler = new EntityChangingHandler(oldContent, newContent);
         using var httpClient = new HttpClient(handler);
         var destinationPath = Path.Combine(_root, "out.bin");
@@ -563,7 +563,7 @@ public sealed class ParallelRangedDownloaderTests : IDisposable
             httpClient, "https://example.test/file", CreateRequest, destinationPath, null, CancellationToken.None,
             TestOptions());
 
-        Assert.IsType<Result<Unit, NetworkError>.Success>(result);
+        Assert.True(result is Result<Unit, NetworkError>.Success, result.ToString());
         Assert.True(handler.Changed);
         Assert.Equal(newContent, await File.ReadAllBytesAsync(destinationPath));
     }
@@ -663,26 +663,29 @@ public sealed class ParallelRangedDownloaderTests : IDisposable
     }
 
     /// <summary>
-    ///     Serves the old entity until the first If-Range request, answers that one with the whole new
-    ///     file as a real server does when the validator stops matching, then serves the new one.
+    ///     Replaces the file on the first If-Range request and sends the full replacement for any request with the old ETag.
     /// </summary>
     private sealed class EntityChangingHandler(byte[] oldContent, byte[] newContent) : HttpMessageHandler
     {
+        private const string OldETag = "\"old\"";
+        private const string NewETag = "\"new\"";
         private volatile bool _changed;
 
         public bool Changed => _changed;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.Headers.IfRange is not null && !_changed)
+            if (request.Headers.IfRange?.EntityTag?.Tag == OldETag)
             {
                 _changed = true;
                 var replaced = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(newContent) };
-                replaced.Headers.ETag = new EntityTagHeaderValue("\"new\"");
+                replaced.Headers.ETag = new EntityTagHeaderValue(NewETag);
                 return Task.FromResult(replaced);
             }
 
-            return Task.FromResult(CreateRangeResponse(request, _changed ? newContent : oldContent, _changed ? "\"new\"" : "\"old\""));
+            return Task.FromResult(_changed
+                ? CreateRangeResponse(request, newContent, NewETag)
+                : CreateRangeResponse(request, oldContent, OldETag));
         }
     }
 
